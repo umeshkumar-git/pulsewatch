@@ -1,5 +1,6 @@
 import { Router } from "express";
 
+import { monitorWriteRateLimit } from "../../middleware/rate-limit";
 import { requireAuth } from "../../middleware/require-auth";
 
 import {
@@ -17,9 +18,10 @@ import {
 const router = Router();
 
 // Every monitor route requires authentication.
+// User-scoped write rate limiters below rely on req.user populated here.
 router.use(requireAuth);
 
-router.post("/", create);
+router.post("/", monitorWriteRateLimit, create);
 router.get("/", getAll);
 router.get("/dashboard", getDashboard);
 
@@ -27,10 +29,10 @@ router.get("/dashboard", getDashboard);
 router.get("/:id/uptime", getUptime);
 
 router.get("/:id", getOne);
-router.patch("/:id", update);
-router.delete("/:id", remove);
+router.patch("/:id", monitorWriteRateLimit, update);
+router.delete("/:id", monitorWriteRateLimit, remove);
 
-router.post("/:id/pause", pause);
-router.post("/:id/resume", resume);
+router.post("/:id/pause", monitorWriteRateLimit, pause);
+router.post("/:id/resume", monitorWriteRateLimit, resume);
 
 export default router;

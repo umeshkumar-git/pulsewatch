@@ -6,7 +6,10 @@ const apiRoot = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
 	root: apiRoot,
 	test: {
-		include: ["tests/redis/**/*.test.ts"],
+		include: [
+			"tests/redis/**/*.test.ts",
+			"tests/integration/**/*.redis.test.ts",
+		],
 		setupFiles: ["tests/integration/setup.ts"],
 		environment: "node",
 		globals: true,

@@ -1,13 +1,17 @@
 import { evaluateMonitorState } from "./monitor-state";
 import { enqueueNotification } from "../queues/notification.queue";
+import type { LookupAddress, LookupOptions } from "node:dns";
 import http from "node:http";
 import https from "node:https";
-import { lookup } from "node:dns/promises";
 import { performance } from "node:perf_hooks";
 
 import ipaddr from "ipaddr.js";
 
 import { prisma } from "../config/database";
+import {
+	normalizeHostname,
+	resolveSafeAddress,
+} from "../modules/monitors/monitor-url";
 
 import { acquireMonitorLock } from "./monitor-lock";
 import type { MonitorJobData } from "../queues/monitor.queue";
@@ -296,67 +300,7 @@ export async function processMonitorCheck(
 	}
 }
 
-function isPublicIp(address: string): boolean {
-	if (!ipaddr.isValid(address)) {
-		return false;
-	}
-
-	const parsed = ipaddr.process(address);
-
-	return parsed.range() === "unicast";
-}
-
-async function resolveSafeAddress(
-	hostname: string,
-): Promise<{ address: string; family: number }> {
-	const cleanHostname = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-
-	if (
-		cleanHostname === "localhost" ||
-		cleanHostname.endsWith(".localhost") ||
-		cleanHostname.endsWith(".local") ||
-		cleanHostname.endsWith(".internal")
-	) {
-		throw new Error("Private hostname is not allowed");
-	}
-
-	// Direct IP address.
-	if (ipaddr.isValid(cleanHostname)) {
-		if (!isPublicIp(cleanHostname)) {
-			throw new Error("Private or reserved IP is not allowed");
-		}
-
-		return {
-			address: cleanHostname,
-			family: ipaddr.parse(cleanHostname).kind() === "ipv4" ? 4 : 6,
-		};
-	}
-
-	// Resolve the hostname immediately before making the request.
-	const addresses = await lookup(cleanHostname, {
-		all: true,
-		verbatim: true,
-	});
-
-	if (addresses.length === 0) {
-		throw new Error("Hostname could not be resolved");
-	}
-
-	// Reject the entire hostname if any resolved address is unsafe.
-	for (const entry of addresses) {
-		if (!isPublicIp(entry.address)) {
-			throw new Error("Hostname resolves to a private or reserved IP");
-		}
-	}
-
-	// Pin the connection to this exact validated address.
-	return {
-		address: addresses[0].address,
-		family: addresses[0].family,
-	};
-}
-
-async function performHttpCheck(
+export async function performHttpCheck(
 	url: string,
 	method: "GET" | "HEAD",
 	timeoutMs: number,
@@ -367,14 +311,14 @@ async function performHttpCheck(
 		const parsedUrl = new URL(url);
 
 		if (!["http:", "https:"].includes(parsedUrl.protocol)) {
-			throw new Error("Unsupported URL protocol");
+			throw new Error("UNSUPPORTED_URL_PROTOCOL");
 		}
 
 		if (parsedUrl.username || parsedUrl.password) {
-			throw new Error("URL credentials are not allowed");
+			throw new Error("URL_CREDENTIALS_NOT_ALLOWED");
 		}
 
-		const hostname = parsedUrl.hostname.replace(/^\[|\]$/g, "");
+		const hostname = normalizeHostname(parsedUrl.hostname);
 
 		const pinned = await resolveSafeAddress(hostname);
 
@@ -394,9 +338,46 @@ async function performHttpCheck(
 				}
 			};
 
+			const pinnedLookup = (
+				_lookupHostname: string,
+				lookupOptions:
+					| LookupOptions
+					| ((
+							err: NodeJS.ErrnoException | null,
+							address: string | LookupAddress[],
+							family?: number,
+					  ) => void),
+				callback?: (
+					err: NodeJS.ErrnoException | null,
+					address: string | LookupAddress[],
+					family?: number,
+				) => void,
+			) => {
+				const cb =
+					typeof lookupOptions === "function"
+						? lookupOptions
+						: callback;
+				const opts =
+					typeof lookupOptions === "function" ? {} : lookupOptions;
+
+				if (typeof cb !== "function") {
+					throw new Error("Pinned DNS lookup requires a callback function");
+				}
+
+				if (opts?.all) {
+					cb(null, [
+						{ address: pinned.address, family: pinned.family },
+					]);
+					return;
+				}
+
+				cb(null, pinned.address, pinned.family);
+			};
+
 			const options: https.RequestOptions = {
 				hostname: pinned.address,
 				family: pinned.family,
+				lookup: pinnedLookup as https.RequestOptions["lookup"],
 
 				port: parsedUrl.port
 					? Number(parsedUrl.port)
@@ -457,13 +438,15 @@ async function performHttpCheck(
 		});
 
 		const latencyMs = Math.round(performance.now() - startedAt);
+		const isSuccess = statusCode >= 200 && statusCode < 300;
 
-		// 200–399 indicates a reachable HTTP endpoint.
+		// Only 2xx responses are treated as successful; 3xx redirects are
+		// intentionally marked unsuccessful because the redirect target is not verified.
 		return {
-			success: statusCode >= 200 && statusCode < 400,
+			success: isSuccess,
 			statusCode,
 			latencyMs,
-			errorMessage: statusCode >= 400 ? `HTTP ${statusCode}` : null,
+			errorMessage: isSuccess ? null : `HTTP ${statusCode}`,
 		};
 	} catch (error) {
 		return {

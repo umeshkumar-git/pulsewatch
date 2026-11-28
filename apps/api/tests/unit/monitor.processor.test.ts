@@ -1,4 +1,12 @@
+import { EventEmitter } from "node:events";
+import http from "node:http";
+import https from "node:https";
+import { lookup } from "node:dns/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:dns/promises", () => ({
+	lookup: vi.fn(),
+}));
 
 const { prismaMock, enqueueNotificationMock, txMock, acquireMonitorLockMock } =
 	vi.hoisted(() => {
@@ -49,7 +57,12 @@ vi.mock("../../src/queues/notification.queue", () => ({
 	enqueueNotification: enqueueNotificationMock,
 }));
 
-import { processMonitorCheck } from "../../src/workers/monitor.processor";
+import {
+	performHttpCheck,
+	processMonitorCheck,
+} from "../../src/workers/monitor.processor";
+
+const mockedLookup = vi.mocked(lookup);
 
 const monitor = {
 	id: "monitor-123",
@@ -549,5 +562,202 @@ describe("processMonitorCheck", () => {
 		expect(txMock.checkResult.create).toHaveBeenCalledOnce();
 		expect(txMock.monitor.update).toHaveBeenCalledOnce();
 		expect(releaseMock).toHaveBeenCalledOnce();
+	});
+});
+
+function createMockTransport(
+	statusCode: number,
+	headers: Record<string, string> = {},
+) {
+	const capturedOptions: https.RequestOptions[] = [];
+
+	const spyImplementation = (
+		options: https.RequestOptions,
+		callback?: (res: http.IncomingMessage) => void,
+	) => {
+		capturedOptions.push(options);
+
+		const req = new EventEmitter() as http.ClientRequest;
+		req.end = (() => {
+			const res = new EventEmitter() as http.IncomingMessage;
+			res.statusCode = statusCode;
+			res.headers = headers;
+			res.resume = () => res;
+
+			callback?.(res);
+
+			queueMicrotask(() => {
+				res.emit("end");
+			});
+
+			return req;
+		}) as unknown as http.ClientRequest["end"];
+		req.destroy = (() => req) as unknown as http.ClientRequest["destroy"];
+
+		return req;
+	};
+
+	return { capturedOptions, spyImplementation };
+}
+
+describe("performHttpCheck", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("pins the resolved IP, preserves Host header, sets TLS servername, and prevents a second DNS lookup", async () => {
+		mockedLookup.mockResolvedValue([
+			{ address: "93.184.216.34", family: 4 },
+		]);
+
+		const { capturedOptions, spyImplementation } =
+			createMockTransport(200);
+		const httpsSpy = vi
+			.spyOn(https, "request")
+			.mockImplementation(
+				spyImplementation as unknown as typeof https.request,
+			);
+
+		const result = await performHttpCheck(
+			"https://example.com:8443/health?ok=1",
+			"GET",
+			5000,
+		);
+
+		expect(result.success).toBe(true);
+		expect(result.statusCode).toBe(200);
+		expect(result.errorMessage).toBeNull();
+
+		expect(mockedLookup).toHaveBeenCalledTimes(1);
+		expect(mockedLookup).toHaveBeenCalledWith("example.com", {
+			all: true,
+			verbatim: true,
+		});
+		expect(httpsSpy).toHaveBeenCalledTimes(1);
+
+		const opts = capturedOptions[0];
+		expect(opts.hostname).toBe("93.184.216.34");
+		expect(opts.family).toBe(4);
+		expect(opts.port).toBe(8443);
+		expect(opts.path).toBe("/health?ok=1");
+		expect(opts.headers).toEqual(
+			expect.objectContaining({
+				Host: "example.com:8443",
+			}),
+		);
+		expect(opts.servername).toBe("example.com");
+		expect(opts.rejectUnauthorized).toBe(true);
+		expect(opts.agent).toBe(false);
+		expect(typeof opts.lookup).toBe("function");
+
+		// Verify custom lookup returns the pinned IP without calling dns.lookup again.
+		const singleLookupCb = vi.fn();
+		(opts.lookup as Function)("example.com", singleLookupCb);
+		expect(singleLookupCb).toHaveBeenCalledWith(null, "93.184.216.34", 4);
+
+		const allLookupCb = vi.fn();
+		(opts.lookup as Function)("example.com", { all: true }, allLookupCb);
+		expect(allLookupCb).toHaveBeenCalledWith(null, [
+			{ address: "93.184.216.34", family: 4 },
+		]);
+		expect(() => (opts.lookup as Function)("example.com", {})).toThrow(
+			"Pinned DNS lookup requires a callback function",
+		);
+		expect(mockedLookup).toHaveBeenCalledTimes(1);
+	});
+
+	it("omits TLS servername when connecting directly to a public IP literal", async () => {
+		const { capturedOptions, spyImplementation } =
+			createMockTransport(200);
+		vi.spyOn(https, "request").mockImplementation(
+			spyImplementation as unknown as typeof https.request,
+		);
+
+		const result = await performHttpCheck(
+			"https://[2606:4700:4700::1111]/",
+			"HEAD",
+			5000,
+		);
+
+		expect(result.success).toBe(true);
+		expect(mockedLookup).not.toHaveBeenCalled();
+
+		const opts = capturedOptions[0];
+		expect(opts.hostname).toBe("2606:4700:4700::1111");
+		expect(opts.family).toBe(6);
+		expect(opts.servername).toBeUndefined();
+		expect(opts.rejectUnauthorized).toBe(true);
+	});
+
+	it.each([301, 302, 307, 308])(
+		"does not follow redirects and marks HTTP %i as unsuccessful",
+		async (redirectStatus) => {
+			mockedLookup.mockResolvedValue([
+				{ address: "93.184.216.34", family: 4 },
+			]);
+
+			const { spyImplementation } = createMockTransport(redirectStatus, {
+				location: "http://127.0.0.1/admin",
+			});
+			const httpSpy = vi
+				.spyOn(http, "request")
+				.mockImplementation(
+					spyImplementation as unknown as typeof http.request,
+				);
+
+			const result = await performHttpCheck(
+				"http://example.com/",
+				"GET",
+				5000,
+			);
+
+			expect(httpSpy).toHaveBeenCalledTimes(1);
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(redirectStatus);
+			expect(result.errorMessage).toBe(`HTTP ${redirectStatus}`);
+		},
+	);
+
+	it.each([
+		"http://localhost/admin",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://router.home",
+		"http://nas.lan",
+		"http://redis",
+		"http://127.0.0.1",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[::1]",
+		"http://[::ffff:127.0.0.1]",
+	])("blocks SSRF target %s before making an HTTP request", async (url) => {
+		const httpSpy = vi.spyOn(http, "request");
+		const httpsSpy = vi.spyOn(https, "request");
+
+		const result = await performHttpCheck(url, "GET", 5000);
+
+		expect(result.success).toBe(false);
+		expect(result.statusCode).toBeNull();
+		expect(httpSpy).not.toHaveBeenCalled();
+		expect(httpsSpy).not.toHaveBeenCalled();
+		expect(mockedLookup).not.toHaveBeenCalled();
+	});
+
+	it("rejects mixed public/private DNS results before making an HTTP request", async () => {
+		mockedLookup.mockResolvedValue([
+			{ address: "93.184.216.34", family: 4 },
+			{ address: "10.0.0.5", family: 4 },
+		]);
+
+		const httpsSpy = vi.spyOn(https, "request");
+
+		const result = await performHttpCheck(
+			"https://example.com/",
+			"GET",
+			5000,
+		);
+
+		expect(result.success).toBe(false);
+		expect(result.statusCode).toBeNull();
+		expect(result.errorMessage).toBe("PRIVATE_IP_NOT_ALLOWED");
+		expect(httpsSpy).not.toHaveBeenCalled();
 	});
 });
