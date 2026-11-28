@@ -1120,6 +1120,7 @@ export const StatusPageScalarFieldEnum = {
   id: 'id',
   userId: 'userId',
   title: 'title',
+  description: 'description',
   slug: 'slug',
   isPublic: 'isPublic',
   createdAt: 'createdAt'

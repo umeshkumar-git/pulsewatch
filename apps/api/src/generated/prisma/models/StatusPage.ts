@@ -28,6 +28,7 @@ export type StatusPageMinAggregateOutputType = {
   id: string | null
   userId: string | null
   title: string | null
+  description: string | null
   slug: string | null
   isPublic: boolean | null
   createdAt: Date | null
@@ -37,6 +38,7 @@ export type StatusPageMaxAggregateOutputType = {
   id: string | null
   userId: string | null
   title: string | null
+  description: string | null
   slug: string | null
   isPublic: boolean | null
   createdAt: Date | null
@@ -46,6 +48,7 @@ export type StatusPageCountAggregateOutputType = {
   id: number
   userId: number
   title: number
+  description: number
   slug: number
   isPublic: number
   createdAt: number
@@ -57,6 +60,7 @@ export type StatusPageMinAggregateInputType = {
   id?: true
   userId?: true
   title?: true
+  description?: true
   slug?: true
   isPublic?: true
   createdAt?: true
@@ -66,6 +70,7 @@ export type StatusPageMaxAggregateInputType = {
   id?: true
   userId?: true
   title?: true
+  description?: true
   slug?: true
   isPublic?: true
   createdAt?: true
@@ -75,6 +80,7 @@ export type StatusPageCountAggregateInputType = {
   id?: true
   userId?: true
   title?: true
+  description?: true
   slug?: true
   isPublic?: true
   createdAt?: true
@@ -157,6 +163,7 @@ export type StatusPageGroupByOutputType = {
   id: string
   userId: string
   title: string
+  description: string | null
   slug: string
   isPublic: boolean
   createdAt: Date
@@ -187,6 +194,7 @@ export type StatusPageWhereInput = {
   id?: Prisma.UuidFilter<"StatusPage"> | string
   userId?: Prisma.UuidFilter<"StatusPage"> | string
   title?: Prisma.StringFilter<"StatusPage"> | string
+  description?: Prisma.StringNullableFilter<"StatusPage"> | string | null
   slug?: Prisma.StringFilter<"StatusPage"> | string
   isPublic?: Prisma.BoolFilter<"StatusPage"> | boolean
   createdAt?: Prisma.DateTimeFilter<"StatusPage"> | Date | string
@@ -198,6 +206,7 @@ export type StatusPageOrderByWithRelationInput = {
   id?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   title?: Prisma.SortOrder
+  description?: Prisma.SortOrderInput | Prisma.SortOrder
   slug?: Prisma.SortOrder
   isPublic?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -213,6 +222,7 @@ export type StatusPageWhereUniqueInput = Prisma.AtLeast<{
   NOT?: Prisma.StatusPageWhereInput | Prisma.StatusPageWhereInput[]
   userId?: Prisma.UuidFilter<"StatusPage"> | string
   title?: Prisma.StringFilter<"StatusPage"> | string
+  description?: Prisma.StringNullableFilter<"StatusPage"> | string | null
   isPublic?: Prisma.BoolFilter<"StatusPage"> | boolean
   createdAt?: Prisma.DateTimeFilter<"StatusPage"> | Date | string
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
@@ -223,6 +233,7 @@ export type StatusPageOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   title?: Prisma.SortOrder
+  description?: Prisma.SortOrderInput | Prisma.SortOrder
   slug?: Prisma.SortOrder
   isPublic?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -238,6 +249,7 @@ export type StatusPageScalarWhereWithAggregatesInput = {
   id?: Prisma.UuidWithAggregatesFilter<"StatusPage"> | string
   userId?: Prisma.UuidWithAggregatesFilter<"StatusPage"> | string
   title?: Prisma.StringWithAggregatesFilter<"StatusPage"> | string
+  description?: Prisma.StringNullableWithAggregatesFilter<"StatusPage"> | string | null
   slug?: Prisma.StringWithAggregatesFilter<"StatusPage"> | string
   isPublic?: Prisma.BoolWithAggregatesFilter<"StatusPage"> | boolean
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"StatusPage"> | Date | string
@@ -246,6 +258,7 @@ export type StatusPageScalarWhereWithAggregatesInput = {
 export type StatusPageCreateInput = {
   id?: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -257,6 +270,7 @@ export type StatusPageUncheckedCreateInput = {
   id?: string
   userId: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -266,6 +280,7 @@ export type StatusPageUncheckedCreateInput = {
 export type StatusPageUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -277,6 +292,7 @@ export type StatusPageUncheckedUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -287,6 +303,7 @@ export type StatusPageCreateManyInput = {
   id?: string
   userId: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -295,6 +312,7 @@ export type StatusPageCreateManyInput = {
 export type StatusPageUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -304,6 +322,7 @@ export type StatusPageUncheckedUpdateManyInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -323,6 +342,7 @@ export type StatusPageCountOrderByAggregateInput = {
   id?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   title?: Prisma.SortOrder
+  description?: Prisma.SortOrder
   slug?: Prisma.SortOrder
   isPublic?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -332,6 +352,7 @@ export type StatusPageMaxOrderByAggregateInput = {
   id?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   title?: Prisma.SortOrder
+  description?: Prisma.SortOrder
   slug?: Prisma.SortOrder
   isPublic?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -341,6 +362,7 @@ export type StatusPageMinOrderByAggregateInput = {
   id?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   title?: Prisma.SortOrder
+  description?: Prisma.SortOrder
   slug?: Prisma.SortOrder
   isPublic?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -410,6 +432,7 @@ export type StatusPageUpdateOneRequiredWithoutMonitorsNestedInput = {
 export type StatusPageCreateWithoutUserInput = {
   id?: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -419,6 +442,7 @@ export type StatusPageCreateWithoutUserInput = {
 export type StatusPageUncheckedCreateWithoutUserInput = {
   id?: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -458,6 +482,7 @@ export type StatusPageScalarWhereInput = {
   id?: Prisma.UuidFilter<"StatusPage"> | string
   userId?: Prisma.UuidFilter<"StatusPage"> | string
   title?: Prisma.StringFilter<"StatusPage"> | string
+  description?: Prisma.StringNullableFilter<"StatusPage"> | string | null
   slug?: Prisma.StringFilter<"StatusPage"> | string
   isPublic?: Prisma.BoolFilter<"StatusPage"> | boolean
   createdAt?: Prisma.DateTimeFilter<"StatusPage"> | Date | string
@@ -466,6 +491,7 @@ export type StatusPageScalarWhereInput = {
 export type StatusPageCreateWithoutMonitorsInput = {
   id?: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -476,6 +502,7 @@ export type StatusPageUncheckedCreateWithoutMonitorsInput = {
   id?: string
   userId: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -500,6 +527,7 @@ export type StatusPageUpdateToOneWithWhereWithoutMonitorsInput = {
 export type StatusPageUpdateWithoutMonitorsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -510,6 +538,7 @@ export type StatusPageUncheckedUpdateWithoutMonitorsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -518,6 +547,7 @@ export type StatusPageUncheckedUpdateWithoutMonitorsInput = {
 export type StatusPageCreateManyUserInput = {
   id?: string
   title: string
+  description?: string | null
   slug: string
   isPublic?: boolean
   createdAt?: Date | string
@@ -526,6 +556,7 @@ export type StatusPageCreateManyUserInput = {
 export type StatusPageUpdateWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -535,6 +566,7 @@ export type StatusPageUpdateWithoutUserInput = {
 export type StatusPageUncheckedUpdateWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -544,6 +576,7 @@ export type StatusPageUncheckedUpdateWithoutUserInput = {
 export type StatusPageUncheckedUpdateManyWithoutUserInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   title?: Prisma.StringFieldUpdateOperationsInput | string
+  description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   slug?: Prisma.StringFieldUpdateOperationsInput | string
   isPublic?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -584,6 +617,7 @@ export type StatusPageSelect<ExtArgs extends runtime.Types.Extensions.InternalAr
   id?: boolean
   userId?: boolean
   title?: boolean
+  description?: boolean
   slug?: boolean
   isPublic?: boolean
   createdAt?: boolean
@@ -596,6 +630,7 @@ export type StatusPageSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Ex
   id?: boolean
   userId?: boolean
   title?: boolean
+  description?: boolean
   slug?: boolean
   isPublic?: boolean
   createdAt?: boolean
@@ -606,6 +641,7 @@ export type StatusPageSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Ex
   id?: boolean
   userId?: boolean
   title?: boolean
+  description?: boolean
   slug?: boolean
   isPublic?: boolean
   createdAt?: boolean
@@ -616,12 +652,13 @@ export type StatusPageSelectScalar = {
   id?: boolean
   userId?: boolean
   title?: boolean
+  description?: boolean
   slug?: boolean
   isPublic?: boolean
   createdAt?: boolean
 }
 
-export type StatusPageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "title" | "slug" | "isPublic" | "createdAt", ExtArgs["result"]["statusPage"]>
+export type StatusPageOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "title" | "description" | "slug" | "isPublic" | "createdAt", ExtArgs["result"]["statusPage"]>
 export type StatusPageInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
   monitors?: boolean | Prisma.StatusPage$monitorsArgs<ExtArgs>
@@ -644,6 +681,7 @@ export type $StatusPagePayload<ExtArgs extends runtime.Types.Extensions.Internal
     id: string
     userId: string
     title: string
+    description: string | null
     slug: string
     isPublic: boolean
     createdAt: Date
@@ -1075,6 +1113,7 @@ export interface StatusPageFieldRefs {
   readonly id: Prisma.FieldRef<"StatusPage", 'String'>
   readonly userId: Prisma.FieldRef<"StatusPage", 'String'>
   readonly title: Prisma.FieldRef<"StatusPage", 'String'>
+  readonly description: Prisma.FieldRef<"StatusPage", 'String'>
   readonly slug: Prisma.FieldRef<"StatusPage", 'String'>
   readonly isPublic: Prisma.FieldRef<"StatusPage", 'Boolean'>
   readonly createdAt: Prisma.FieldRef<"StatusPage", 'DateTime'>

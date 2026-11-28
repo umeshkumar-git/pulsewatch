@@ -33,7 +33,7 @@ export interface Incident {
 	id: string;
 	status: "OPEN" | "RESOLVED";
 	failureCount: number;
- durationMs: number;
+	durationMs: number;
 	startedAt: string;
 	resolvedAt: string | null;
 	monitor: {
@@ -67,11 +67,16 @@ export interface UptimeData {
 export interface PublicStatusMonitor {
 	id: string;
 	name: string;
-	url: string;
 	status: MonitorStatus;
 	lastCheckedAt: string | null;
 	uptimePercentage: number | null;
 	totalChecks: number;
+	history: {
+		hour: string;
+		totalChecks: number;
+		successfulChecks: number;
+		uptimePercentage: number | null;
+	}[];
 	incidents: {
 		id: string;
 		status: "OPEN" | "RESOLVED";
@@ -84,6 +89,7 @@ export interface PublicStatusMonitor {
 export interface PublicStatusPage {
 	id: string;
 	title: string;
+	description: string | null;
 	slug: string;
 	createdAt: string;
 	monitors: PublicStatusMonitor[];

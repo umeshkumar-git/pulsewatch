@@ -112,19 +112,22 @@ model Incident {
   @@map("incidents")
 }
 
+
 model StatusPage {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  title     String
-  slug      String   @unique
-  isPublic  Boolean  @default(true) @map("is_public")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  title       String
+  description String?  @db.Text
+  slug        String   @unique
+  isPublic    Boolean  @default(true) @map("is_public")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user     User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   monitors StatusPageMonitor[]
 
   @@map("status_pages")
 }
+
 
 model StatusPageMonitor {
   statusPageId String   @map("status_page_id") @db.Uuid

@@ -38,6 +38,40 @@ async function generateUniqueSlug(title: string) {
 	throw new StatusPageError("Could not generate a unique slug", 500);
 }
 
+async function validateSlugAvailable(slug: string, excludeId?: string) {
+	const existing = await prisma.statusPage.findUnique({
+		where: { slug },
+		select: { id: true },
+	});
+
+	if (existing && existing.id !== excludeId) {
+		throw new StatusPageError(
+			"This status page slug is already taken",
+			409,
+		);
+	}
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		error.code === "P2002"
+	);
+}
+
+function handleSlugConflict(error: unknown): never {
+	if (isUniqueConstraintError(error)) {
+		throw new StatusPageError(
+			"This status page slug is already taken",
+			409,
+		);
+	}
+
+	throw error;
+}
+
 async function validateOwnedMonitors(userId: string, monitorIds: string[]) {
 	const uniqueIds = [...new Set(monitorIds)];
 
@@ -60,41 +94,57 @@ async function validateOwnedMonitors(userId: string, monitorIds: string[]) {
 
 export async function createStatusPage(
 	userId: string,
-	input: { title: string; monitorIds: string[] },
+	input: {
+		title: string;
+		description?: string;
+		slug?: string;
+		monitorIds: string[];
+	},
 ) {
 	const monitorIds = await validateOwnedMonitors(userId, input.monitorIds);
 
-	const slug = await generateUniqueSlug(input.title);
+	const slug = input.slug
+		? input.slug
+		: await generateUniqueSlug(input.title);
 
-	return prisma.statusPage.create({
-		data: {
-			userId,
-			title: input.title,
-			slug,
-			isPublic: true,
-			monitors: {
-				create: monitorIds.map((monitorId) => ({
-					monitorId,
-				})),
+	if (input.slug) {
+		await validateSlugAvailable(slug);
+	}
+
+	try {
+		return await prisma.statusPage.create({
+			data: {
+				userId,
+				title: input.title,
+				description: input.description || null,
+				slug,
+				isPublic: true,
+				monitors: {
+					create: monitorIds.map((monitorId) => ({
+						monitorId,
+					})),
+				},
 			},
-		},
-		include: {
-			monitors: {
-				include: {
-					monitor: {
-						select: {
-							id: true,
-							name: true,
-							url: true,
-							status: true,
-							enabled: true,
-							lastCheckedAt: true,
+			include: {
+				monitors: {
+					include: {
+						monitor: {
+							select: {
+								id: true,
+								name: true,
+								url: true,
+								status: true,
+								enabled: true,
+								lastCheckedAt: true,
+							},
 						},
 					},
 				},
 			},
-		},
-	});
+		});
+	} catch (error) {
+		handleSlugConflict(error);
+	}
 }
 
 export async function getStatusPages(userId: string) {
@@ -154,15 +204,30 @@ export async function getManagedStatusPage(userId: string, pageId: string) {
 export async function updateStatusPage(
 	userId: string,
 	pageId: string,
-	input: { title?: string; isPublic?: boolean },
+	input: {
+		title?: string;
+		description?: string | null;
+		slug?: string;
+		isPublic?: boolean;
+	},
 ) {
-	const result = await prisma.statusPage.updateMany({
-		where: {
-			id: pageId,
-			userId,
-		},
-		data: input,
-	});
+	if (input.slug) {
+		await validateSlugAvailable(input.slug, pageId);
+	}
+
+	let result;
+
+	try {
+		result = await prisma.statusPage.updateMany({
+			where: {
+				id: pageId,
+				userId,
+			},
+			data: input,
+		});
+	} catch (error) {
+		handleSlugConflict(error);
+	}
 
 	if (result.count === 0) {
 		throw new StatusPageError("STATUS_PAGE_NOT_FOUND", 404);
@@ -239,15 +304,59 @@ export async function deleteStatusPage(userId: string, pageId: string) {
 	return { deleted: true };
 }
 
+function buildHourlyHistory(
+	checks: { success: boolean; checkedAt: Date }[],
+	now: Date,
+) {
+	const history = [];
+
+	for (let i = 23; i >= 0; i--) {
+		const hour = new Date(now);
+		hour.setMinutes(0, 0, 0);
+		hour.setHours(hour.getHours() - i);
+
+		const nextHour = new Date(hour);
+		nextHour.setHours(nextHour.getHours() + 1);
+
+		const intervalChecks = checks.filter((check) => {
+			const checkedAt = check.checkedAt.getTime();
+
+			return (
+				checkedAt >= hour.getTime() && checkedAt < nextHour.getTime()
+			);
+		});
+
+		const totalChecks = intervalChecks.length;
+		const successfulChecks = intervalChecks.filter(
+			(check) => check.success,
+		).length;
+
+		history.push({
+			hour: hour.toISOString(),
+			totalChecks,
+			successfulChecks,
+			uptimePercentage:
+				totalChecks === 0
+					? null
+					: Number(
+							((successfulChecks / totalChecks) * 100).toFixed(2),
+						),
+		});
+	}
+
+	return history;
+}
+
 export async function getPublicStatusPage(slug: string) {
+	const now = new Date();
+	const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
 	const page = await prisma.statusPage.findFirst({
-		where: {
-			slug,
-			isPublic: true,
-		},
+		where: { slug, isPublic: true },
 		select: {
 			id: true,
 			title: true,
+			description: true,
 			slug: true,
 			createdAt: true,
 			monitors: {
@@ -257,26 +366,20 @@ export async function getPublicStatusPage(slug: string) {
 						select: {
 							id: true,
 							name: true,
-							url: true,
 							status: true,
 							enabled: true,
 							lastCheckedAt: true,
 							checkResults: {
 								where: {
-									checkedAt: {
-										gte: new Date(
-											Date.now() - 24 * 60 * 60 * 1000,
-										),
-									},
+									checkedAt: { gte: since },
 								},
 								select: {
 									success: true,
+									checkedAt: true,
 								},
 							},
 							incidents: {
-								orderBy: {
-									startedAt: "desc",
-								},
+								orderBy: { startedAt: "desc" },
 								take: 5,
 								select: {
 									id: true,
@@ -308,7 +411,6 @@ export async function getPublicStatusPage(slug: string) {
 			return {
 				id: monitor.id,
 				name: monitor.name,
-				url: monitor.url,
 				status: monitor.enabled ? monitor.status : "PAUSED",
 				lastCheckedAt: monitor.lastCheckedAt,
 				uptimePercentage:
@@ -321,6 +423,7 @@ export async function getPublicStatusPage(slug: string) {
 								).toFixed(2),
 							),
 				totalChecks,
+				history: buildHourlyHistory(monitor.checkResults, now),
 				incidents: monitor.incidents,
 			};
 		}),

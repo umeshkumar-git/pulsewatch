@@ -9,6 +9,7 @@ import type { Monitor } from "@/lib/types";
 type ManagedStatusPage = {
 	id: string;
 	title: string;
+	description: string | null;
 	slug: string;
 	isPublic: boolean;
 	createdAt: string;
@@ -24,7 +25,13 @@ type ManagedStatusPage = {
 		};
 	}[];
 };
-
+function isValidStatusPageSlug(value: string) {
+	return (
+		value.length >= 3 &&
+		value.length <= 100 &&
+		/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+	);
+}
 type StatusPageListResponse = {
 	pages: ManagedStatusPage[];
 };
@@ -45,10 +52,14 @@ export default function StatusPagesManagement() {
 	const [message, setMessage] = useState("");
 
 	const [title, setTitle] = useState("");
+	const [description, setDescription] = useState("");
+	const [slug, setSlug] = useState("");
 	const [selectedMonitorIds, setSelectedMonitorIds] = useState<string[]>([]);
 
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editTitle, setEditTitle] = useState("");
+	const [editDescription, setEditDescription] = useState("");
+	const [editSlug, setEditSlug] = useState("");
 	const [editMonitorIds, setEditMonitorIds] = useState<string[]>([]);
 
 	const loadData = useCallback(
@@ -147,6 +158,15 @@ export default function StatusPagesManagement() {
 			return;
 		}
 
+		const normalizedSlug = slug.trim();
+
+		if (normalizedSlug && !isValidStatusPageSlug(normalizedSlug)) {
+			setError(
+				"Slug must be 3–100 characters, lowercase, and contain only letters, numbers, and single hyphens between words.",
+			);
+			return;
+		}
+
 		try {
 			setSaving(true);
 			setError("");
@@ -155,12 +175,16 @@ export default function StatusPagesManagement() {
 			await apiFetch("/status-pages", {
 				method: "POST",
 				body: JSON.stringify({
-					title,
+					title: title.trim(),
+					description: description.trim() || undefined,
+					slug: normalizedSlug || undefined,
 					monitorIds: selectedMonitorIds,
 				}),
 			});
 
 			setTitle("");
+			setDescription("");
+			setSlug("");
 			setSelectedMonitorIds([]);
 			setMessage("Status page created successfully.");
 			await loadData();
@@ -178,11 +202,12 @@ export default function StatusPagesManagement() {
 	function startEditing(page: ManagedStatusPage) {
 		setEditingId(page.id);
 		setEditTitle(page.title);
+		setEditDescription(page.description ?? "");
+		setEditSlug(page.slug);
 		setEditMonitorIds(page.monitors.map((item) => item.monitor.id));
 		setError("");
 		setMessage("");
 	}
-
 	async function savePage(pageId: string) {
 		if (!editTitle.trim()) {
 			setError("Status page title is required.");
@@ -191,6 +216,14 @@ export default function StatusPagesManagement() {
 
 		if (editMonitorIds.length === 0) {
 			setError("Select at least one monitor.");
+			return;
+		}
+		const normalizedSlug = editSlug.trim();
+
+		if (!isValidStatusPageSlug(normalizedSlug)) {
+			setError(
+				"Slug must be 3–100 characters, lowercase, and contain only letters, numbers, and single hyphens between words.",
+			);
 			return;
 		}
 
@@ -203,6 +236,8 @@ export default function StatusPagesManagement() {
 				method: "PATCH",
 				body: JSON.stringify({
 					title: editTitle.trim(),
+					description: editDescription.trim() || null,
+					slug: normalizedSlug,
 				}),
 			});
 
@@ -373,6 +408,48 @@ export default function StatusPagesManagement() {
 								className="w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
 							/>
 						</div>
+						<div>
+							<label
+								htmlFor="page-description"
+								className="mb-2 block text-sm font-medium text-slate-300"
+							>
+								Description
+							</label>
+							<textarea
+								id="page-description"
+								value={description}
+								onChange={(event) =>
+									setDescription(event.target.value)
+								}
+								maxLength={500}
+								rows={3}
+								placeholder="Describe the services covered by this status page."
+								className="w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
+							/>
+						</div>
+
+						<div>
+							<label
+								htmlFor="page-slug"
+								className="mb-2 block text-sm font-medium text-slate-300"
+							>
+								Custom public URL slug (optional)
+							</label>
+							<input
+								id="page-slug"
+								value={slug}
+								onChange={(event) =>
+									setSlug(event.target.value)
+								}
+								maxLength={100}
+								placeholder="e.g. acme-service-status"
+								className="w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
+							/>
+							<p className="mt-2 text-xs text-slate-500">
+								Leave empty to generate automatically. Use
+								lowercase letters, numbers, and hyphens.
+							</p>
+						</div>
 
 						<div>
 							<p className="mb-3 text-sm font-medium text-slate-300">
@@ -461,6 +538,11 @@ export default function StatusPagesManagement() {
 											<h3 className="text-lg font-semibold">
 												{page.title}
 											</h3>
+											{page.description && (
+												<p className="mt-1 max-w-2xl text-sm text-slate-400">
+													{page.description}
+												</p>
+											)}
 											<p className="mt-1 text-xs text-slate-500">
 												{page.monitors.length}{" "}
 												monitor(s) · Slug: {page.slug}
@@ -557,6 +639,38 @@ export default function StatusPagesManagement() {
 												}
 												minLength={2}
 												maxLength={80}
+												className="w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
+											/>
+											<textarea
+												value={editDescription}
+												onChange={(event) =>
+													setEditDescription(
+														event.target.value,
+													)
+												}
+												maxLength={500}
+												rows={3}
+												aria-label="Status page description"
+												placeholder="Describe the services covered by this status page."
+												className="mt-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
+											/>
+
+											<label
+												htmlFor={`edit-slug-${page.id}`}
+												className="mb-2 mt-4 block text-sm font-medium text-slate-300"
+											>
+												Public URL slug
+											</label>
+											<input
+												id={`edit-slug-${page.id}`}
+												value={editSlug}
+												onChange={(event) =>
+													setEditSlug(
+														event.target.value,
+													)
+												}
+												maxLength={100}
+												required
 												className="w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none focus:border-cyan-500"
 											/>
 

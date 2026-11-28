@@ -36,6 +36,17 @@ function formatDate(value: string | null) {
 	if (!value) return "No checks recorded";
 	return new Date(value).toLocaleString();
 }
+function historyColor(uptime: number | null, totalChecks: number) {
+	if (totalChecks === 0) return "bg-slate-700";
+	if (uptime === 100) return "bg-emerald-500";
+	if (uptime === 0) return "bg-red-500";
+	return "bg-amber-400";
+}
+
+function historyLabel(uptime: number | null, totalChecks: number) {
+	if (totalChecks === 0) return "No checks";
+	return `${uptime?.toFixed(2)}% uptime`;
+}
 
 function PublicStatusPageContent() {
 	const params = useParams<{ slug: string }>();
@@ -121,20 +132,27 @@ function PublicStatusPageContent() {
 		);
 	}
 
-	const allOperational =
-		page.monitors.length > 0 &&
-		page.monitors.every((monitor) => monitor.status === "UP");
+
 
 	const hasOutage = page.monitors.some(
 		(monitor) => monitor.status === "DOWN",
 	);
 
+	const allOperational =
+		page.monitors.length > 0 &&
+		page.monitors.every((monitor) => monitor.status === "UP");
+
+	const allPaused =
+		page.monitors.length > 0 &&
+		page.monitors.every((monitor) => monitor.status === "PAUSED");
+
 	const overallStatus = hasOutage
 		? "Some systems are experiencing issues"
 		: allOperational
 			? "All systems operational"
-			: "System status is being determined";
-
+			: allPaused
+				? "All monitored services are paused"
+				: "Some systems have an unknown status";
 	const overallColor = hasOutage
 		? "border-red-900 bg-red-950/40 text-red-300"
 		: allOperational
@@ -165,9 +183,15 @@ function PublicStatusPageContent() {
 					<h1 className="mt-3 text-3xl font-bold sm:text-4xl">
 						{page.title}
 					</h1>
-					<p className="mt-2 text-sm text-slate-400">
-						Live service health and recent incident history.
-					</p>
+					{page.description ? (
+						<p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+							{page.description}
+						</p>
+					) : (
+						<p className="mt-2 text-sm text-slate-400">
+							Live service health and recent incident history.
+						</p>
+					)}
 				</header>
 
 				<section
@@ -221,17 +245,58 @@ function PublicStatusPageContent() {
 											<h3 className="font-semibold">
 												{monitor.name}
 											</h3>
-											<p className="mt-1 max-w-md truncate text-xs text-slate-500">
-												{monitor.url}
-											</p>
 											<p className="mt-2 text-xs text-slate-500">
 												Last checked:{" "}
 												{formatDate(
 													monitor.lastCheckedAt,
 												)}
 											</p>
-										</div>
+											<div className="mt-4 w-full max-w-md">
+												<div
+													className="flex gap-1"
+													role="img"
+													aria-label={`24-hour availability history for ${monitor.name}`}
+												>
+													{monitor.history.map(
+														(interval) => (
+															<div
+																key={
+																	interval.hour
+																}
+																className={`h-7 min-w-0 flex-1 rounded-sm ${historyColor(
+																	interval.uptimePercentage,
+																	interval.totalChecks,
+																)}`}
+																title={`${new Date(interval.hour).toLocaleString()} — ${historyLabel(
+																	interval.uptimePercentage,
+																	interval.totalChecks,
+																)} (${interval.totalChecks} checks)`}
+															/>
+														),
+													)}
+												</div>
 
+												<div className="mt-2 flex justify-between text-[11px] text-slate-500">
+													<span>24 hours ago</span>
+													<span>Now</span>
+												</div>
+
+												<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+													<span className="flex items-center gap-1.5">
+														<span className="h-2 w-2 rounded-sm bg-emerald-500" />
+														Operational
+													</span>
+													<span className="flex items-center gap-1.5">
+														<span className="h-2 w-2 rounded-sm bg-red-500" />
+														Failed
+													</span>
+													<span className="flex items-center gap-1.5">
+														<span className="h-2 w-2 rounded-sm bg-slate-700" />
+														No checks
+													</span>
+												</div>
+											</div>
+										</div>
 										<div className="flex items-center gap-5">
 											<div className="text-right">
 												<p className="text-sm font-semibold tabular-nums">
@@ -327,4 +392,3 @@ export default function PublicStatusPageView() {
 		</Suspense>
 	);
 }
-    
