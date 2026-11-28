@@ -33,6 +33,7 @@ export interface Incident {
 	id: string;
 	status: "OPEN" | "RESOLVED";
 	failureCount: number;
+ durationMs: number;
 	startedAt: string;
 	resolvedAt: string | null;
 	monitor: {

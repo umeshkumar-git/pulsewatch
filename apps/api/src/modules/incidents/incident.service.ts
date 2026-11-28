@@ -7,13 +7,17 @@ export async function getIncidents(
 	page: number,
 	limit: number,
 	status?: IncidentStatus,
+	monitorId?: string,
 ) {
 	const where = {
 		monitor: {
 			userId,
+			...(monitorId ? { id: monitorId } : {}),
 		},
 		...(status ? { status } : {}),
+
 	};
+
 
 	const [incidents, total] = await prisma.$transaction([
 		prisma.incident.findMany({

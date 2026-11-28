@@ -29,6 +29,22 @@ describe("incidentListQuerySchema", () => {
 		}
 	});
 
+	it("accepts a valid monitorId UUID", () => {
+		expect(
+			incidentListQuerySchema.safeParse({
+				monitorId: "22222222-2222-4222-8222-222222222222",
+			}).success,
+		).toBe(true);
+	});
+
+	it("rejects an invalid monitorId", () => {
+		expect(
+			incidentListQuerySchema.safeParse({
+				monitorId: "invalid-id",
+			}).success,
+		).toBe(false);
+	});
+
 	it("converts query string values into numbers", () => {
 		const result = incidentListQuerySchema.safeParse({
 			page: "3",
@@ -45,57 +61,43 @@ describe("incidentListQuerySchema", () => {
 
 	it("accepts OPEN status", () => {
 		expect(
-			incidentListQuerySchema.safeParse({
-				status: "OPEN",
-			}).success,
+			incidentListQuerySchema.safeParse({ status: "OPEN" }).success,
 		).toBe(true);
 	});
 
 	it("accepts RESOLVED status", () => {
 		expect(
-			incidentListQuerySchema.safeParse({
-				status: "RESOLVED",
-			}).success,
+			incidentListQuerySchema.safeParse({ status: "RESOLVED" }).success,
 		).toBe(true);
 	});
 
 	it("rejects unsupported incident status", () => {
 		expect(
-			incidentListQuerySchema.safeParse({
-				status: "PENDING",
-			}).success,
+			incidentListQuerySchema.safeParse({ status: "PENDING" }).success,
 		).toBe(false);
 	});
 
 	it("rejects page numbers below 1", () => {
-		expect(
-			incidentListQuerySchema.safeParse({
-				page: "0",
-			}).success,
-		).toBe(false);
+		expect(incidentListQuerySchema.safeParse({ page: "0" }).success).toBe(
+			false,
+		);
 	});
 
 	it("rejects limits below 1", () => {
-		expect(
-			incidentListQuerySchema.safeParse({
-				limit: "0",
-			}).success,
-		).toBe(false);
+		expect(incidentListQuerySchema.safeParse({ limit: "0" }).success).toBe(
+			false,
+		);
 	});
 
 	it("rejects limits above 100", () => {
 		expect(
-			incidentListQuerySchema.safeParse({
-				limit: "101",
-			}).success,
+			incidentListQuerySchema.safeParse({ limit: "101" }).success,
 		).toBe(false);
 	});
 
 	it("rejects non-integer page numbers", () => {
-		expect(
-			incidentListQuerySchema.safeParse({
-				page: "1.5",
-			}).success,
-		).toBe(false);
+		expect(incidentListQuerySchema.safeParse({ page: "1.5" }).success).toBe(
+			false,
+		);
 	});
 });
