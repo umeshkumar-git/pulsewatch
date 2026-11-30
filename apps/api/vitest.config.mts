@@ -13,5 +13,18 @@ export default defineConfig({
 		clearMocks: true,
 		restoreMocks: true,
 		reporters: ["default"],
+		coverage: {
+			provider: "v8",
+			reporter: ["text", "json-summary"],
+			include: ["src/**/*.ts"],
+			exclude: [
+				"src/generated/**",
+				"src/server.ts",
+				"src/workers/*.worker.ts",
+				"src/queues/compare-schedulers.ts",
+				"src/queues/inspect-schedulers.ts",
+				"src/queues/repair-scheduler.ts",
+			],
+		},
 	},
 });

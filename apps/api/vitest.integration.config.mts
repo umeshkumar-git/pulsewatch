@@ -7,6 +7,7 @@ export default defineConfig({
 	root: apiRoot,
 	test: {
 		include: ["tests/integration/**/*.test.ts"],
+		exclude: ["tests/integration/**/*.redis.test.ts"],
 		setupFiles: ["tests/integration/setup.ts"],
 		environment: "node",
 		globals: true,

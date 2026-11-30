@@ -199,4 +199,37 @@ describe("processNotification", () => {
                         }),
                 ).rejects.toThrow("EMAIL_DELIVERY_REJECTED");
         });
+
+        it("propagates provider network exceptions without marking SENT", async () => {
+                sendEmailMock.mockRejectedValueOnce(new Error("ETIMEDOUT"));
+
+                await expect(
+                        processNotification({
+                                notificationId: notification.id,
+                        }),
+                ).rejects.toThrow("ETIMEDOUT");
+
+                expect(prismaMock.notification.updateMany).toHaveBeenCalledTimes(1);
+        });
+
+        it("logs reconciliation warning when DB state changes before SENT is recorded", async () => {
+                const errorSpy = vi
+                        .spyOn(console, "error")
+                        .mockImplementation(() => {});
+
+                prismaMock.notification.updateMany
+                        .mockResolvedValueOnce({ count: 1 })
+                        .mockResolvedValueOnce({ count: 0 });
+
+                await expect(
+                        processNotification({
+                                notificationId: notification.id,
+                        }),
+                ).resolves.toBeUndefined();
+
+                expect(errorSpy).toHaveBeenCalledWith(
+                        expect.stringContaining("Manual reconciliation required"),
+                );
+                errorSpy.mockRestore();
+        });
 });

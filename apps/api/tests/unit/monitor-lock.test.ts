@@ -134,4 +134,12 @@ describe("acquireMonitorLock", () => {
 
 		expect(redisMock.eval).not.toHaveBeenCalled();
 	});
+
+	it("propagates Redis errors when acquiring a lock fails", async () => {
+		redisMock.set.mockRejectedValueOnce(new Error("Redis connection lost"));
+
+		await expect(acquireMonitorLock("monitor-1")).rejects.toThrow(
+			"Redis connection lost",
+		);
+	});
 });

@@ -12,9 +12,10 @@
 		"worker:start": "node dist/workers/monitor.worker.js",
 		"email:worker": "tsx watch src/workers/notification.worker.ts",
 		"test": "vitest run",
+		"test:coverage": "vitest run --coverage",
 		"test:watch": "vitest",
-		"test:integration": "vitest run --config vitest.integration.config.ts",
-		"test:redis": "vitest run --config vitest.redis.config.ts"
+		"test:integration": "vitest run --config vitest.integration.config.mts",
+		"test:redis": "vitest run --config vitest.redis.config.mts"
 	},
 	"dependencies": {
 		"@prisma/adapter-pg": "^7.10.1",
@@ -44,6 +45,7 @@
 		"@types/nodemailer": "^8.0.2",
 		"@types/pg": "^8.23.1",
 		"@types/supertest": "^7.2.1",
+		"@vitest/coverage-v8": "^5.1.2",
 		"prisma": "^7.10.1",
 		"supertest": "^7.3.2",
 		"tsx": "^4.23.15",

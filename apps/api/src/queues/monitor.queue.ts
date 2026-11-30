@@ -33,7 +33,6 @@ export async function scheduleMonitorCheck(
 
 		{
 			every: intervalSeconds * 1000,
-			immediately: true,
 		},
 
 		{

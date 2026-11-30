@@ -184,4 +184,32 @@ describe("evaluateMonitorState", () => {
                         consecutiveCount: 1,
                 });
         });
+
+        it("keeps a DOWN monitor DOWN on repeated failures", () => {
+                expect(
+                        evaluateMonitorState({
+                                currentStatus: "DOWN",
+                                failureThreshold: 3,
+                                recoveryThreshold: 2,
+                                recentResults: [false, false, false],
+                        }),
+                ).toEqual({
+                        nextStatus: "DOWN",
+                        consecutiveCount: 3,
+                });
+        });
+
+        it("keeps an UP monitor UP on repeated successes", () => {
+                expect(
+                        evaluateMonitorState({
+                                currentStatus: "UP",
+                                failureThreshold: 3,
+                                recoveryThreshold: 2,
+                                recentResults: [true, true, true],
+                        }),
+                ).toEqual({
+                        nextStatus: "UP",
+                        consecutiveCount: 3,
+                });
+        });
 });

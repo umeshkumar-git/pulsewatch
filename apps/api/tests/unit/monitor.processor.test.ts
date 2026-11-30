@@ -760,4 +760,117 @@ describe("performHttpCheck", () => {
 		expect(result.errorMessage).toBe("PRIVATE_IP_NOT_ALLOWED");
 		expect(httpsSpy).not.toHaveBeenCalled();
 	});
+
+	it.each([404, 500, 503])(
+		"marks HTTP %i response as unsuccessful with errorMessage",
+		async (statusCode) => {
+			mockedLookup.mockResolvedValue([
+				{ address: "93.184.216.34", family: 4 },
+			]);
+
+			const { spyImplementation } = createMockTransport(statusCode);
+			vi.spyOn(https, "request").mockImplementation(
+				spyImplementation as unknown as typeof https.request,
+			);
+
+			const result = await performHttpCheck(
+				"https://example.com/",
+				"GET",
+				5000,
+			);
+
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(statusCode);
+			expect(result.errorMessage).toBe(`HTTP ${statusCode}`);
+		},
+	);
+
+	it("returns timeout error when request exceeds timeoutMs", async () => {
+		vi.useFakeTimers();
+		mockedLookup.mockResolvedValue([
+			{ address: "93.184.216.34", family: 4 },
+		]);
+
+		vi.spyOn(https, "request").mockImplementation((() => {
+			const req = new EventEmitter() as http.ClientRequest;
+			req.end = (() => req) as unknown as http.ClientRequest["end"];
+			req.destroy = ((err?: Error) => {
+				if (err) {
+					req.emit("error", err);
+				}
+				return req;
+			}) as unknown as http.ClientRequest["destroy"];
+			return req;
+		}) as unknown as typeof https.request);
+
+		const checkPromise = performHttpCheck(
+			"https://example.com/",
+			"GET",
+			1000,
+		);
+
+		await vi.advanceTimersByTimeAsync(1000);
+		const result = await checkPromise;
+
+		expect(result.success).toBe(false);
+		expect(result.statusCode).toBeNull();
+		expect(result.errorMessage).toBe("Request timed out");
+
+		vi.useRealTimers();
+	});
+});
+
+describe("processMonitorCheck edge cases", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("skips HTTP check and releases lock when monitor is disabled", async () => {
+		const releaseMock = vi.fn().mockResolvedValue(undefined);
+		acquireMonitorLockMock.mockResolvedValueOnce({
+			isLost: () => false,
+			assertOwned: vi.fn().mockResolvedValue(true),
+			release: releaseMock,
+		});
+		prismaMock.monitor.findUnique.mockResolvedValueOnce({
+			...monitor,
+			enabled: false,
+		});
+
+		const checkHttp = vi.fn();
+		await processMonitorCheck({ monitorId: monitor.id }, checkHttp);
+
+		expect(checkHttp).not.toHaveBeenCalled();
+		expect(releaseMock).toHaveBeenCalledOnce();
+	});
+
+	it("releases lock even when the database transaction throws", async () => {
+		const releaseMock = vi.fn().mockResolvedValue(undefined);
+		acquireMonitorLockMock.mockResolvedValueOnce({
+			isLost: () => false,
+			assertOwned: vi.fn().mockResolvedValue(true),
+			release: releaseMock,
+		});
+		prismaMock.monitor.findUnique.mockResolvedValueOnce(monitor);
+		prismaMock.$transaction
+			.mockImplementationOnce(
+				async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+					cb(txMock),
+			)
+			.mockRejectedValueOnce(new Error("DB transaction failed"));
+		txMock.$queryRaw.mockResolvedValueOnce([{ check_generation: 1n }]);
+
+		const checkHttp = vi.fn().mockResolvedValue({
+			success: true,
+			statusCode: 200,
+			latencyMs: 50,
+			errorMessage: null,
+		});
+
+		await expect(
+			processMonitorCheck({ monitorId: monitor.id }, checkHttp),
+		).rejects.toThrow("DB transaction failed");
+
+		expect(releaseMock).toHaveBeenCalledOnce();
+	});
 });
