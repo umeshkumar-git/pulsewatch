@@ -1,6 +1,8 @@
 services:
   postgres:
     image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
     container_name: pulsewatch-postgres
     restart: unless-stopped
     environment:
@@ -20,6 +22,8 @@ services:
 
   redis:
     image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
     container_name: pulsewatch-redis
     restart: unless-stopped
     command: redis-server --appendonly yes
