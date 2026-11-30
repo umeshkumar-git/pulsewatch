@@ -1,0 +1,66 @@
+name: Deploy (Preparation)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment for deployment readiness check
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      confirm:
+        description: Confirm deployment readiness check (no live deployment is performed)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Deployment Readiness Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify manual confirmation
+        if: ${{ !inputs.confirm }}
+        run: |
+          echo "Deployment readiness check was not confirmed (confirm=false)."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify deployment artifacts exist
+        run: |
+          test -f Dockerfile.api
+          test -f Dockerfile.web
+          test -f docker-compose.yml
+          test -f apps/api/prisma.config.ts
+
+      # Future provider-specific deployment steps will be added below:
+      # 1. Authenticate to container registry (e.g., GHCR / ECR / Artifact Registry) using OIDC or secrets.
+      # 2. Build and push tagged API and Frontend Docker images.
+      # 3. Run `prisma migrate deploy` against the target environment database.
+      # 4. Roll out updated api, monitor-worker, notification-worker, and web services.
+
+      - name: Report deployment preparation status
+        run: |
+          echo "Deployment readiness check completed for environment: ${{ inputs.environment }}"
+          echo "NOTICE: No deployment provider or credentials have been configured yet."
+          echo "No live deployment was executed."
+          {
+            echo "## Deployment Readiness Check (${{ inputs.environment }})"
+            echo ""
+            echo "- Repository deployment files (\`Dockerfile.api\`, \`Dockerfile.web\`, \`docker-compose.yml\`, \`apps/api/prisma.config.ts\`) are present."
+            echo "- **Status:** No deployment provider or credentials are configured yet. No live deployment was performed."
+          } >> "$GITHUB_STEP_SUMMARY"

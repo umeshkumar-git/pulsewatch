@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pulsewatch_ci
+          POSTGRES_PASSWORD: pulsewatch_ci_password
+          POSTGRES_DB: pulsewatch_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pulsewatch_ci -d pulsewatch_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=10s
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=5s
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build --workspace=@pulsewatch/shared
+
+      - name: Generate Prisma client
+        env:
+          DATABASE_URL: postgresql://pulsewatch_ci:pulsewatch_ci_password@127.0.0.1:5432/pulsewatch_test
+        run: npm exec --workspace=@pulsewatch/api -- prisma generate
+
+      - name: Run API typecheck
+        run: npm run typecheck --workspace=@pulsewatch/api
+
+      - name: Run API unit tests
+        run: npm test --workspace=@pulsewatch/api
+
+      - name: Create CI test environment file
+        run: |
+          cat <<'EOF' > apps/api/.env.test
+          NODE_ENV=test
+          PORT=5000
+          WEB_URL=http://localhost:3000
+          DATABASE_URL=postgresql://pulsewatch_ci:pulsewatch_ci_password@127.0.0.1:5432/pulsewatch_test
+          REDIS_URL=redis://127.0.0.1:6379
+          ACCESS_TOKEN_SECRET=ci-only-test-access-token-secret-at-least-32-chars
+          ACCESS_TOKEN_EXPIRES_IN=15m
+          REFRESH_TOKEN_DAYS=7
+          SMTP_PORT=465
+          SMTP_SECURE=true
+          EOF
+
+      - name: Apply Prisma migrations to test database
+        env:
+          NODE_ENV: test
+        run: npm exec --workspace=@pulsewatch/api -- prisma migrate deploy
+
+      - name: Run API PostgreSQL integration tests
+        run: npm run test:integration --workspace=@pulsewatch/api
+
+      - name: Run API Redis integration tests
+        run: npm run test:redis --workspace=@pulsewatch/api
+
+      - name: Build API production output
+        run: npm run build --workspace=@pulsewatch/api
+
+  web:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build --workspace=@pulsewatch/shared
+
+      - name: Run frontend lint
+        run: npm run lint --workspace=@pulsewatch/web
+
+      - name: Run frontend typecheck
+        run: npm run typecheck --workspace=@pulsewatch/web
+
+      - name: Run frontend tests
+        run: npm test --workspace=@pulsewatch/web
+
+      - name: Build frontend production output
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:5000
+        run: npm run build --workspace=@pulsewatch/web
+
+  docker:
+    name: Docker Image Builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - api
+      - web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Dockerfile.api also serves as the shared runtime image for monitor-worker,
+      # notification-worker, and the Prisma migrate container.
+      - name: Build API Docker image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.api
+          push: false
+
+      - name: Build Frontend Docker image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.web
+          push: false
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:5000
