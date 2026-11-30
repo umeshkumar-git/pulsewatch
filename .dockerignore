@@ -1,0 +1,37 @@
+# Version control
+.git
+.gitignore
+
+# Dependencies
+node_modules
+**/node_modules
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.env.smtp-backup
+
+# Build & test outputs
+.next
+**/.next
+dist
+**/dist
+build
+out
+coverage
+**/coverage
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.sqlite
+
+# Test suites (not needed in production runtime images)
+apps/api/tests
+apps/web/src/**/__tests__
+apps/web/src/test

@@ -22,7 +22,7 @@ const envSchema = z.object({
 		.enum(["development", "production", "test"])
 		.default("development"),
 
-	PORT: z.coerce.number().int().positive().default(5001),
+	PORT: z.coerce.number().int().positive().default(5000),
 
 	WEB_URL: z.string().url(),
 

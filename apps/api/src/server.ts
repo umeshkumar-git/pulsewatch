@@ -3,12 +3,12 @@ import { prisma } from "./config/database";
 import app from "./app";
 import { env } from "./config/env";
 
-const server = app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, "0.0.0.0", () => {
 	console.log("--------------------------------");
 	console.log("PulseWatch API started");
 	console.log(`Environment: ${env.NODE_ENV}`);
 	console.log(`Port: ${env.PORT}`);
-	console.log(`Health: http://localhost:${env.PORT}/api/v1/health`);
+	console.log(`Health: http://0.0.0.0:${env.PORT}/api/v1/health`);
 	console.log("--------------------------------");
 });
 

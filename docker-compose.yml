@@ -1,46 +1,192 @@
-
 services:
   postgres:
     image: postgres:17-alpine
     container_name: pulsewatch-postgres
     restart: unless-stopped
-
     environment:
-      POSTGRES_USER: pulsewatch
-      POSTGRES_PASSWORD: pulsewatch_dev_password
-      POSTGRES_DB: pulsewatch
-
-    ports:
-      - "127.0.0.1:5432:5432"
-
+      POSTGRES_USER: ${POSTGRES_USER:-pulsewatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-pulsewatch}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-
+    networks:
+      - pulsewatch-internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pulsewatch -d pulsewatch"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulsewatch} -d ${POSTGRES_DB:-pulsewatch}"]
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
   redis:
     image: redis:7-alpine
     container_name: pulsewatch-redis
     restart: unless-stopped
-
-    ports:
-      - "127.0.0.1:6379:6379"
-
+    command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
-
-    command: redis-server --appendonly yes
-
+    networks:
+      - pulsewatch-internal
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 5s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: pulsewatch-migrate
+    restart: "no"
+    working_dir: /app/apps/api
+    command: ["npx", "--no-install", "prisma", "migrate", "deploy"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pulsewatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-pulsewatch}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pulsewatch-internal
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: pulsewatch-api
+    restart: unless-stopped
+    command: ["node", "dist/server.js"]
+    ports:
+      - "127.0.0.1:5001:5000"
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-5000}
+      WEB_URL: ${WEB_URL:-http://localhost:3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pulsewatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-pulsewatch}
+      REDIS_URL: redis://redis:6379
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET must be set}
+      ACCESS_TOKEN_EXPIRES_IN: ${ACCESS_TOKEN_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - pulsewatch-internal
+      - pulsewatch-public
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  monitor-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: pulsewatch-monitor-worker
+    restart: unless-stopped
+    command: ["node", "dist/workers/monitor.worker.js"]
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-5000}
+      WEB_URL: ${WEB_URL:-http://localhost:3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pulsewatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-pulsewatch}
+      REDIS_URL: redis://redis:6379
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET must be set}
+      ACCESS_TOKEN_EXPIRES_IN: ${ACCESS_TOKEN_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - pulsewatch-internal
+    security_opt:
+      - no-new-privileges:true
+
+  notification-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: pulsewatch-notification-worker
+    restart: unless-stopped
+    command: ["node", "dist/workers/notification.worker.js"]
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-5000}
+      WEB_URL: ${WEB_URL:-http://localhost:3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pulsewatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-pulsewatch}
+      REDIS_URL: redis://redis:6379
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET must be set}
+      ACCESS_TOKEN_EXPIRES_IN: ${ACCESS_TOKEN_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      NOTIFICATION_FROM: ${NOTIFICATION_FROM:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - pulsewatch-internal
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5001}
+    container_name: pulsewatch-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5001}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - pulsewatch-public
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   postgres_data:
   redis_data:
+
+networks:
+  pulsewatch-internal:
+    driver: bridge
+  pulsewatch-public:
+    driver: bridge
