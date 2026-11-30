@@ -23,7 +23,15 @@ export default defineConfig({
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "json-summary"],
-			include: ["src/components/**/*.{ts,tsx}", "src/lib/**/*.{ts,tsx}"],
+			include: [
+				"src/components/**/*.{ts,tsx}",
+				"src/lib/**/*.{ts,tsx}",
+				"src/app/login/page.tsx",
+				"src/app/dashboard/page.tsx",
+				"src/app/dashboard/incidents/page.tsx",
+				"src/app/dashboard/status-pages/page.tsx",
+				"src/app/status/[slug]/page.tsx",
+			],
 			exclude: ["src/**/__tests__/**", "src/test/**"],
 		},
 	},

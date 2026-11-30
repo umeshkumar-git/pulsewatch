@@ -18,9 +18,28 @@ vi.mock("recharts", () => ({
 		</div>
 	),
 	CartesianGrid: () => null,
-	XAxis: () => null,
+	XAxis: ({
+		tickFormatter,
+	}: {
+		tickFormatter?: (value: number) => string;
+	}) => (
+		<div data-testid="x-axis">
+			{tickFormatter ? tickFormatter(1767261600000) : null}
+		</div>
+	),
 	YAxis: () => null,
-	Tooltip: () => null,
+	Tooltip: ({
+		labelFormatter,
+		formatter,
+	}: {
+		labelFormatter?: (value: number) => string;
+		formatter?: (value: number) => [string, string];
+	}) => (
+		<div data-testid="tooltip">
+			{labelFormatter ? labelFormatter(1767261600000) : null}
+			{formatter ? formatter(123).join(":") : null}
+		</div>
+	),
 	Line: () => null,
 }));
 
