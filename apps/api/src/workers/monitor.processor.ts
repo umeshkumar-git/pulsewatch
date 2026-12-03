@@ -1,5 +1,5 @@
 import { evaluateMonitorState } from "./monitor-state";
-import { enqueueNotification } from "../queues/notification.queue";
+import { enqueueNotification } from "../queues/notification-scheduler";
 import type { LookupAddress, LookupOptions } from "node:dns";
 import http from "node:http";
 import https from "node:https";
@@ -32,6 +32,7 @@ type HttpCheckFunction = (
 export async function processMonitorCheck(
 	data: MonitorJobData,
 	checkHttp: HttpCheckFunction = performHttpCheck,
+	options: { onlyIfDue?: boolean } = {},
 ) {
 	const lock = await acquireMonitorLock(data.monitorId);
 
@@ -51,6 +52,18 @@ export async function processMonitorCheck(
 		});
 
 		if (!monitor || !monitor.enabled) {
+			return;
+		}
+		// Scheduled cloud runs must not check monitors that were
+		// rescheduled after the runner selected them.
+		if (
+			options.onlyIfDue &&
+			monitor.nextCheckAt &&
+			monitor.nextCheckAt.getTime() > Date.now()
+		) {
+			console.log(
+				`[Monitor] Skipping ${monitor.name}: next check is not due yet`,
+			);
 			return;
 		}
 
@@ -361,7 +374,9 @@ export async function performHttpCheck(
 					typeof lookupOptions === "function" ? {} : lookupOptions;
 
 				if (typeof cb !== "function") {
-					throw new Error("Pinned DNS lookup requires a callback function");
+					throw new Error(
+						"Pinned DNS lookup requires a callback function",
+					);
 				}
 
 				if (opts?.all) {

@@ -24,3 +24,16 @@ export const redisConnection: ConnectionOptions = {
 	...(redisUrl.protocol === "rediss:" ? { tls: {} } : {}),
 };
 export const redisClient = new Redis(redisConnection);
+redisClient.on("error", (error: Error) => {
+	console.error("[Redis] Connection error:", error.message);
+});
+export async function closeRedisClient(): Promise<void> {
+	if (redisClient.status === "end") {
+		return;
+	}
+
+	// Stop automatic reconnection before closing the client.
+	redisClient.disconnect();
+
+	console.log("[Redis] Client disconnected.");
+}

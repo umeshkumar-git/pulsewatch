@@ -52,11 +52,9 @@ vi.mock("../../src/workers/monitor-lock", () => ({
 vi.mock("../../src/config/database", () => ({
 	prisma: prismaMock,
 }));
-
-vi.mock("../../src/queues/notification.queue", () => ({
+vi.mock("../../src/queues/notification-scheduler", () => ({
 	enqueueNotification: enqueueNotificationMock,
 }));
-
 import {
 	performHttpCheck,
 	processMonitorCheck,
@@ -114,6 +112,31 @@ describe("processMonitorCheck", () => {
 		});
 
 		enqueueNotificationMock.mockResolvedValue(undefined);
+	});
+	it("skips a cloud check when the monitor is not due yet", async () => {
+		const releaseMock = vi.fn().mockResolvedValue(undefined);
+
+		acquireMonitorLockMock.mockResolvedValueOnce({
+			isLost: () => false,
+			assertOwned: vi.fn().mockResolvedValue(true),
+			release: releaseMock,
+		});
+
+		prismaMock.monitor.findUnique.mockResolvedValueOnce({
+			...monitor,
+			nextCheckAt: new Date(Date.now() + 60_000),
+		});
+
+		const checkHttp = vi.fn();
+
+		await processMonitorCheck({ monitorId: monitor.id }, checkHttp, {
+			onlyIfDue: true,
+		});
+
+		expect(checkHttp).not.toHaveBeenCalled();
+		expect(txMock.$queryRaw).not.toHaveBeenCalled();
+		expect(txMock.checkResult.create).not.toHaveBeenCalled();
+		expect(releaseMock).toHaveBeenCalledOnce();
 	});
 
 	it("marks a monitor UP after a successful check", async () => {
@@ -610,8 +633,7 @@ describe("performHttpCheck", () => {
 			{ address: "93.184.216.34", family: 4 },
 		]);
 
-		const { capturedOptions, spyImplementation } =
-			createMockTransport(200);
+		const { capturedOptions, spyImplementation } = createMockTransport(200);
 		const httpsSpy = vi
 			.spyOn(https, "request")
 			.mockImplementation(
@@ -667,8 +689,7 @@ describe("performHttpCheck", () => {
 	});
 
 	it("omits TLS servername when connecting directly to a public IP literal", async () => {
-		const { capturedOptions, spyImplementation } =
-			createMockTransport(200);
+		const { capturedOptions, spyImplementation } = createMockTransport(200);
 		vi.spyOn(https, "request").mockImplementation(
 			spyImplementation as unknown as typeof https.request,
 		);

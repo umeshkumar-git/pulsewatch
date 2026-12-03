@@ -93,10 +93,13 @@ describe("processNotification", () => {
                                         id: notification.id,
                                         status: "PENDING",
                                 },
-                                data: expect.objectContaining({
-                                        status: "SENDING",
-                                        attemptStartedAt: expect.any(Date),
-                                }),
+                               data: expect.objectContaining({
+    status: "SENDING",
+    attemptStartedAt: expect.any(Date),
+    attemptCount: {
+        increment: 1,
+    },
+}),
                         }),
                 );
 

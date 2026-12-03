@@ -1,76 +1,81 @@
+
 import { prisma } from "../config/database";
-import { enqueueNotification } from "../queues/notification.queue";
 
 export async function recoverStaleSendingNotifications(
-	now: Date = new Date(),
+        now: Date = new Date(),
 ): Promise<number> {
-	const staleBefore = new Date(now.getTime() - 2 * 60 * 1000);
+        const staleBefore = new Date(now.getTime() - 2 * 60 * 1000);
 
-	const result = await prisma.notification.updateMany({
-		where: {
-			status: "SENDING",
-			attemptStartedAt: {
-				lt: staleBefore,
-			},
-		},
-		data: {
-			status: "DELIVERY_UNKNOWN",
-			errorMessage:
-				"Worker stopped or timed out during SMTP delivery. Manual reconciliation required.",
-		},
-	});
+        const result = await prisma.notification.updateMany({
+                where: {
+                        status: "SENDING",
+                        attemptStartedAt: {
+                                lt: staleBefore,
+                        },
+                },
+                data: {
+                        status: "DELIVERY_UNKNOWN",
+                        errorMessage:
+                                "Worker stopped or timed out during SMTP delivery. Manual reconciliation required.",
+                },
+        });
 
-	console.log(
-		`[Email Worker] Marked ${result.count} stale SENDING notifications as DELIVERY_UNKNOWN`,
-	);
+        console.log(
+                `[Email Worker] Marked ${result.count} stale SENDING notifications as DELIVERY_UNKNOWN`,
+        );
 
-	return result.count;
+        return result.count;
 }
 
 export async function enqueuePendingNotifications(
-	batchSize = 500,
-	enqueueFn: (notificationId: string) => Promise<void> = enqueueNotification,
+        batchSize = 500,
+        enqueueFn?: (notificationId: string) => Promise<void>,
 ): Promise<number> {
-	let cursor: string | undefined;
-	let totalRecovered = 0;
+        // Load BullMQ only when the local queue recovery path is used.
+        const enqueue =
+                enqueueFn ??
+                (await import("../queues/notification.queue")).enqueueNotification;
 
-	while (true) {
-		const pendingNotifications = await prisma.notification.findMany({
-			where: {
-				status: "PENDING",
-			},
-			select: {
-				id: true,
-			},
-			take: batchSize,
-			...(cursor
-				? {
-						cursor: { id: cursor },
-						skip: 1,
-					}
-				: {}),
-			orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-		});
+        let cursor: string | undefined;
+        let totalRecovered = 0;
 
-		if (pendingNotifications.length === 0) {
-			break;
-		}
+        while (true) {
+                const pendingNotifications = await prisma.notification.findMany({
+                        where: {
+                                status: "PENDING",
+                        },
+                        select: {
+                                id: true,
+                        },
+                        take: batchSize,
+                        ...(cursor
+                                ? {
+                                          cursor: { id: cursor },
+                                          skip: 1,
+                                  }
+                                : {}),
+                        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                });
 
-		for (const notification of pendingNotifications) {
-			await enqueueFn(notification.id);
-		}
+                if (pendingNotifications.length === 0) {
+                        break;
+                }
 
-		totalRecovered += pendingNotifications.length;
-		cursor = pendingNotifications[pendingNotifications.length - 1].id;
+                for (const notification of pendingNotifications) {
+                        await enqueue(notification.id);
+                }
 
-		if (pendingNotifications.length < batchSize) {
-			break;
-		}
-	}
+                totalRecovered += pendingNotifications.length;
+                cursor = pendingNotifications[pendingNotifications.length - 1].id;
 
-	console.log(
-		`[Email Worker] Recovered ${totalRecovered} pending notifications`,
-	);
+                if (pendingNotifications.length < batchSize) {
+                        break;
+                }
+        }
 
-	return totalRecovered;
+        console.log(
+                `[Email Worker] Recovered ${totalRecovered} pending notifications`,
+        );
+
+        return totalRecovered;
 }

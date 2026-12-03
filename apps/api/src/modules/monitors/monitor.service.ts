@@ -1,7 +1,7 @@
 import {
 	scheduleMonitorCheck,
 	unscheduleMonitorCheck,
-} from "../../queues/monitor.queue";
+} from "../../queues/monitor-scheduler";
 import { calculateLatencyStatistics } from "./monitor-analytics";
 
 import { prisma } from "../../config/database";

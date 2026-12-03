@@ -30,7 +30,7 @@ vi.mock("../../src/modules/monitors/monitor-url", () => ({
 	validateMonitorUrl: validateMonitorUrlMock,
 }));
 
-vi.mock("../../src/queues/monitor.queue", () => ({
+vi.mock("../../src/queues/monitor-scheduler", () => ({
 	scheduleMonitorCheck: scheduleMonitorCheckMock,
 	unscheduleMonitorCheck: unscheduleMonitorCheckMock,
 }));
@@ -193,12 +193,12 @@ describe("Monitor service", () => {
 	it("throws 404 when deleting a missing or unowned monitor", async () => {
 		prismaMock.monitor.deleteMany.mockResolvedValue({ count: 0 });
 
-		await expect(deleteMonitor("other-user", monitorId)).rejects.toMatchObject(
-			{
-				message: "MONITOR_NOT_FOUND",
-				statusCode: 404,
-			},
-		);
+		await expect(
+			deleteMonitor("other-user", monitorId),
+		).rejects.toMatchObject({
+			message: "MONITOR_NOT_FOUND",
+			statusCode: 404,
+		});
 		expect(unscheduleMonitorCheckMock).not.toHaveBeenCalled();
 	});
 

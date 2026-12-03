@@ -1,11 +1,12 @@
+
 import { prisma } from "../config/database";
 import { classifyEmailError } from "../services/email-error.classifier";
+
+const MAX_NOTIFICATION_ATTEMPTS = 5;
 
 export async function handleNotificationFailure(
         notificationId: string,
         error: unknown,
-        attemptsMade: number,
-        attempts: number,
 ): Promise<void> {
         const outcome = classifyEmailError(error);
 
@@ -13,6 +14,18 @@ export async function handleNotificationFailure(
                 error instanceof Error
                         ? error.message.slice(0, 500)
                         : "Email delivery failed";
+
+        const notification = await prisma.notification.findUnique({
+                where: { id: notificationId },
+                select: { attemptCount: true },
+        });
+
+        if (!notification) {
+                console.warn(
+                        `[Email Worker] Notification ${notificationId} no longer exists`,
+                );
+                return;
+        }
 
         let status: "PENDING" | "FAILED" | "DELIVERY_UNKNOWN";
 
@@ -22,7 +35,9 @@ export async function handleNotificationFailure(
                 status = "FAILED";
         } else {
                 status =
-                        attemptsMade + 1 < attempts ? "PENDING" : "FAILED";
+                        notification.attemptCount < MAX_NOTIFICATION_ATTEMPTS
+                                ? "PENDING"
+                                : "FAILED";
         }
 
         const result = await prisma.notification.updateMany({
