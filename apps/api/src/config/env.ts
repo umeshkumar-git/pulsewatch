@@ -18,11 +18,19 @@ if (
 }
 
 const envSchema = z.object({
-	NODE_ENV: z
-		.enum(["development", "production", "test"])
-		.default("development"),
+        NODE_ENV: z
+                .enum(["development", "production", "test"])
+                .default("development"),
 
-	PORT: z.coerce.number().int().positive().default(5000),
+        MONITOR_SCHEDULER_MODE: z
+                .enum(["bullmq", "github-actions"])
+                .default("bullmq"),
+
+        NOTIFICATION_DELIVERY_MODE: z
+                .enum(["bullmq", "github-actions"])
+                .default("bullmq"),
+
+        PORT: z.coerce.number().int().positive().default(5000),
 
 	WEB_URL: z.string().url(),
 

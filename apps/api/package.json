@@ -12,6 +12,8 @@
 		"worker:start": "node dist/workers/monitor.worker.js",
 		"email:worker": "tsx watch src/workers/notification.worker.ts",
 		"email:worker:start": "node dist/workers/notification.worker.js",
+		"notification:runner": "node dist/workers/notification-runner.js",
+		"monitor:runner": "node dist/workers/monitor-runner.js",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:watch": "vitest",

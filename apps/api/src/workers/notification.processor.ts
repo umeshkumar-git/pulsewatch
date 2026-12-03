@@ -53,11 +53,14 @@ export async function processNotification(data: NotificationJobData) {
                         id: notification.id,
                         status: "PENDING",
                 },
-                data: {
-                        status: "SENDING",
-                        attemptStartedAt: new Date(),
-                        errorMessage: null,
-                },
+               data: {
+    status: "SENDING",
+    attemptStartedAt: new Date(),
+    attemptCount: {
+        increment: 1,
+    },
+    errorMessage: null,
+},
         });
 
         if (claim.count !== 1) {

@@ -1,12 +1,15 @@
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { updateManyMock } = vi.hoisted(() => ({
+const { findUniqueMock, updateManyMock } = vi.hoisted(() => ({
+        findUniqueMock: vi.fn(),
         updateManyMock: vi.fn(),
 }));
 
 vi.mock("../../src/config/database", () => ({
         prisma: {
                 notification: {
+                        findUnique: findUniqueMock,
                         updateMany: updateManyMock,
                 },
         },
@@ -16,7 +19,10 @@ import { handleNotificationFailure } from "../../src/workers/notification-failur
 
 describe("handleNotificationFailure", () => {
         beforeEach(() => {
+                findUniqueMock.mockReset();
                 updateManyMock.mockReset();
+
+                findUniqueMock.mockResolvedValue({ attemptCount: 1 });
                 updateManyMock.mockResolvedValue({ count: 1 });
         });
 
@@ -27,8 +33,13 @@ describe("handleNotificationFailure", () => {
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-1", error, 0, 5),
+                        handleNotificationFailure("notification-1", error),
                 ).rejects.toBe(error);
+
+                expect(findUniqueMock).toHaveBeenCalledWith({
+                        where: { id: "notification-1" },
+                        select: { attemptCount: true },
+                });
 
                 expect(updateManyMock).toHaveBeenCalledWith({
                         where: {
@@ -43,12 +54,14 @@ describe("handleNotificationFailure", () => {
         });
 
         it("marks a retryable error FAILED when attempts are exhausted", async () => {
+                findUniqueMock.mockResolvedValue({ attemptCount: 5 });
+
                 const error = Object.assign(new Error("Temporary SMTP failure"), {
                         responseCode: 451,
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-2", error, 4, 5),
+                        handleNotificationFailure("notification-2", error),
                 ).resolves.toBeUndefined();
 
                 expect(updateManyMock).toHaveBeenCalledWith(
@@ -69,7 +82,7 @@ describe("handleNotificationFailure", () => {
                 const error = new Error("SMTP_CONFIGURATION_MISSING");
 
                 await expect(
-                        handleNotificationFailure("notification-3", error, 0, 5),
+                        handleNotificationFailure("notification-3", error),
                 ).resolves.toBeUndefined();
 
                 expect(updateManyMock).toHaveBeenCalledWith(
@@ -88,7 +101,7 @@ describe("handleNotificationFailure", () => {
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-4", error, 0, 5),
+                        handleNotificationFailure("notification-4", error),
                 ).resolves.toBeUndefined();
 
                 expect(updateManyMock).toHaveBeenCalledWith(
@@ -107,7 +120,7 @@ describe("handleNotificationFailure", () => {
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-5", error, 0, 5),
+                        handleNotificationFailure("notification-5", error),
                 ).resolves.toBeUndefined();
 
                 expect(updateManyMock).toHaveBeenCalledWith({
@@ -129,7 +142,7 @@ describe("handleNotificationFailure", () => {
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-6", error, 0, 5),
+                        handleNotificationFailure("notification-6", error),
                 ).resolves.toBeUndefined();
 
                 expect(updateManyMock).toHaveBeenCalledWith(
@@ -149,7 +162,7 @@ describe("handleNotificationFailure", () => {
                 });
 
                 await expect(
-                        handleNotificationFailure("notification-7", error, 0, 5),
+                        handleNotificationFailure("notification-7", error),
                 ).rejects.toBe(error);
 
                 expect(updateManyMock).toHaveBeenCalledWith(
@@ -167,8 +180,6 @@ describe("handleNotificationFailure", () => {
                         handleNotificationFailure(
                                 "notification-8",
                                 "unexpected failure",
-                                0,
-                                5,
                         ),
                 ).resolves.toBeUndefined();
 
@@ -189,8 +200,6 @@ describe("handleNotificationFailure", () => {
                         handleNotificationFailure(
                                 "notification-9",
                                 new Error("SMTP_CONFIGURATION_MISSING"),
-                                0,
-                                5,
                         ),
                 ).resolves.toBeUndefined();
 
@@ -202,5 +211,18 @@ describe("handleNotificationFailure", () => {
                                 },
                         }),
                 );
+        });
+
+        it("does not update a notification that no longer exists", async () => {
+                findUniqueMock.mockResolvedValue(null);
+
+                await expect(
+                        handleNotificationFailure(
+                                "missing-notification",
+                                new Error("Connection reset"),
+                        ),
+                ).resolves.toBeUndefined();
+
+                expect(updateManyMock).not.toHaveBeenCalled();
         });
 });

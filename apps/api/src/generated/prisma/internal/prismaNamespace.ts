@@ -1145,6 +1145,7 @@ export const NotificationScalarFieldEnum = {
   eventType: 'eventType',
   recipient: 'recipient',
   status: 'status',
+  attemptCount: 'attemptCount',
   errorMessage: 'errorMessage',
   sentAt: 'sentAt',
   attemptStartedAt: 'attemptStartedAt',
