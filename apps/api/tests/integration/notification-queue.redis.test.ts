@@ -66,7 +66,7 @@ function createTestQueueAndWorker() {
 	const queue = new Queue<NotificationJobData>(queueName, {
 		connection: redisConnection,
 		defaultJobOptions: {
-			attempts: 3,
+			attempts: 5,
 			backoff: { type: "fixed", delay: 50 },
 			removeOnComplete: true,
 			removeOnFail: true,
@@ -147,7 +147,7 @@ describe("Notification BullMQ retry & deduplication - real Redis integration", (
 
 		await exhausted;
 
-		expect(sendEmailMock).toHaveBeenCalledTimes(3);
+		expect(sendEmailMock).toHaveBeenCalledTimes(5);
 
 		const stored = await prisma.notification.findUnique({
 			where: { id: notification.id },
