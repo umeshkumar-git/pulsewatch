@@ -1,4 +1,3 @@
-
 name: Scheduled Monitor Runner
 
 on:
@@ -40,16 +39,12 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --include=dev
 
       - name: Build shared package
-        run: npm run build --workspace=@pulsewatch/shared
-
-      - name: Generate Prisma client
-        run: npm exec --workspace=@pulsewatch/api -- prisma generate
-
-      - name: Build API
+        run: npm run build --workspace=@pulsewatch/s        ru   - name: Generate Prisma client
+        run: npm exec         run: npm exetch/api -- pris        run: npm   - name: Build API
         run: npm run build --workspace=@pulsewatch/api
 
-      - name: Run scheduled monitor checks
+      -       -un scheduled monitor checks
         run: npm run monitor:runner --workspace=@pulsewatch/api
