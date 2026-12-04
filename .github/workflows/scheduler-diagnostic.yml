@@ -1,0 +1,23 @@
+name: Scheduler Diagnostic
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scheduler-test:
+    name: Verify Scheduled Trigger
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Confirm scheduler execution
+        run: |
+          echo "GitHub Actions scheduler is working."
+          echo "Event: ${{ github.event_name }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "UTC time: $(date -u)"
