@@ -11,7 +11,8 @@ const mockedLookup = vi.mocked(lookup);
 
 describe("validateMonitorUrl", () => {
 	afterEach(() => {
-		vi.clearAllMocks();
+		vi.useRealTimers();
+                vi.clearAllMocks();
 	});
 
 	it("rejects invalid URLs", async () => {
@@ -227,4 +228,20 @@ describe("validateMonitorUrl", () => {
 			"DNS_RESOLUTION_FAILED",
 		);
 	});
+
+        it("rejects DNS lookups that exceed the resolution deadline", async () => {
+                vi.useFakeTimers();
+
+                mockedLookup.mockImplementation(
+                        () => new Promise(() => {}) as ReturnType<typeof lookup>,
+                );
+
+                const resolution = validateMonitorUrl("https://example.com");
+                const assertion = expect(resolution).rejects.toThrow(
+                        "DNS_RESOLUTION_FAILED",
+                );
+
+                await vi.advanceTimersByTimeAsync(3_001);
+                await assertion;
+        });
 });

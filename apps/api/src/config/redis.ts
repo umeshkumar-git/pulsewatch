@@ -27,13 +27,27 @@ export const redisClient = new Redis(redisConnection);
 redisClient.on("error", (error: Error) => {
 	console.error("[Redis] Connection error:", error.message);
 });
+export const monitorLockRedisClient = new Redis(env.REDIS_URL, {
+	commandTimeout: 3_000,
+	connectTimeout: 3_000,
+	maxRetriesPerRequest: 1,
+	enableOfflineQueue: false,
+	retryStrategy: (times) =>
+		times <= 2 ? Math.min(times * 100, 500) : null,
+});
+
+monitorLockRedisClient.on("error", (error: Error) => {
+	console.error("[Redis Monitor Lock] Connection error:", error.message);
+});
+
 export async function closeRedisClient(): Promise<void> {
-	if (redisClient.status === "end") {
-		return;
+	if (redisClient.status !== "end") {
+		redisClient.disconnect();
 	}
 
-	// Stop automatic reconnection before closing the client.
-	redisClient.disconnect();
+	if (monitorLockRedisClient.status !== "end") {
+		monitorLockRedisClient.disconnect();
+	}
 
-	console.log("[Redis] Client disconnected.");
+	console.log("[Redis] Clients disconnected.");
 }

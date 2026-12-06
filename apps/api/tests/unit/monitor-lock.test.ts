@@ -7,7 +7,7 @@ const redisMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/config/redis", () => ({
-	redisClient: redisMock,
+	monitorLockRedisClient: redisMock,
 }));
 
 vi.mock("node:crypto", () => ({
@@ -63,6 +63,69 @@ describe("acquireMonitorLock", () => {
 			"test-lock-token",
 			"30000",
 		);
+	});
+
+	it("does not start overlapping renewal requests", async () => {
+		let resolveRenewal!: (value: number) => void;
+
+		redisMock.eval.mockImplementationOnce(
+			() =>
+				new Promise<number>((resolve) => {
+					resolveRenewal = resolve;
+				}),
+		);
+
+		const lock = await acquireMonitorLock("monitor-1");
+
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(30_000);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(1);
+
+		resolveRenewal(1);
+		await vi.advanceTimersByTimeAsync(0);
+
+		await vi.advanceTimersByTimeAsync(9_999);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(2);
+		expect(lock!.isLost()).toBe(false);
+
+		await lock!.release();
+	});
+
+	it("does not schedule another renewal when released during a pending renewal", async () => {
+		let resolveRenewal!: (value: number) => void;
+
+		redisMock.eval.mockImplementationOnce(
+			() =>
+				new Promise<number>((resolve) => {
+					resolveRenewal = resolve;
+				}),
+		);
+
+		const lock = await acquireMonitorLock("monitor-1");
+
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(1);
+
+		await lock!.release();
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(2);
+
+		resolveRenewal(1);
+		await vi.advanceTimersByTimeAsync(0);
+		await vi.advanceTimersByTimeAsync(30_000);
+
+		expect(redisMock.eval).toHaveBeenCalledTimes(2);
+		expect(lock!.isLost()).toBe(false);
 	});
 
 	it("confirms ownership when the token matches", async () => {

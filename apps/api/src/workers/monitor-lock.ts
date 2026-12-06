@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { redisClient } from "../config/redis";
+import { monitorLockRedisClient } from "../config/redis";
 
 const LOCK_TTL_MS = 30_000;
 const LOCK_RENEW_INTERVAL_MS = 10_000;
@@ -19,76 +19,96 @@ const RENEW_LOCK_SCRIPT = `
 `;
 
 export async function acquireMonitorLock(monitorId: string) {
-	const lockKey = `pulsewatch:monitor-lock:${monitorId}`;
-	const lockToken = randomUUID();
+        const lockKey = `pulsewatch:monitor-lock:${monitorId}`;
+        const lockToken = randomUUID();
 
-	const acquired = await redisClient.set(
-		lockKey,
-		lockToken,
-		"PX",
-		LOCK_TTL_MS,
-		"NX",
-	);
+        const acquired = await monitorLockRedisClient.set(
+                lockKey,
+                lockToken,
+                "PX",
+                LOCK_TTL_MS,
+                "NX",
+        );
 
-	if (acquired !== "OK") {
-		return null;
-	}
+        if (acquired !== "OK") {
+                return null;
+        }
 
-	let released = false;
-	let lost = false;
+        let released = false;
+        let lost = false;
+        let renewalTimer: ReturnType<typeof setTimeout>;
 
-	const renewalTimer = setInterval(async () => {
-		if (released || lost) return;
+        const scheduleRenewal = () => {
+                if (released || lost) return;
 
-		try {
-			const renewed = await redisClient.eval(
-				RENEW_LOCK_SCRIPT,
-				1,
-				lockKey,
-				lockToken,
-				String(LOCK_TTL_MS),
-			);
+                renewalTimer = setTimeout(async () => {
+                        if (released || lost) return;
 
-			if (renewed !== 1) {
-				lost = true;
-			}
-		} catch {
-			lost = true;
-		}
-	}, LOCK_RENEW_INTERVAL_MS);
+                        try {
+                                const renewed = await monitorLockRedisClient.eval(
+                                        RENEW_LOCK_SCRIPT,
+                                        1,
+                                        lockKey,
+                                        lockToken,
+                                        String(LOCK_TTL_MS),
+                                );
 
-	renewalTimer.unref();
+                                if (released) return;
 
-	return {
-		isLost: () => lost,
+                                if (renewed !== 1) {
+                                        lost = true;
+                                        return;
+                                }
+                        } catch {
+                                if (!released) {
+                                        lost = true;
+                                }
+                                return;
+                        }
 
-		assertOwned: async () => {
-			if (lost || released) {
-				return false;
-			}
+                        scheduleRenewal();
+                }, LOCK_RENEW_INTERVAL_MS);
 
-			try {
-				const currentToken = await redisClient.get(lockKey);
+                renewalTimer.unref();
+        };
 
-				if (currentToken !== lockToken) {
-					lost = true;
-					return false;
-				}
+        scheduleRenewal();
 
-				return true;
-			} catch {
-				lost = true;
-				return false;
-			}
-		},
+        return {
+                isLost: () => lost,
 
-		release: async () => {
-			if (released) return;
+                assertOwned: async () => {
+                        if (lost || released) {
+                                return false;
+                        }
 
-			released = true;
-			clearInterval(renewalTimer);
+                        try {
+                                const currentToken = await monitorLockRedisClient.get(lockKey);
 
-			await redisClient.eval(RELEASE_LOCK_SCRIPT, 1, lockKey, lockToken);
-		},
-	};
+                                if (currentToken !== lockToken) {
+                                        lost = true;
+                                        return false;
+                                }
+
+                                return true;
+                        } catch {
+                                lost = true;
+                                return false;
+                        }
+                },
+
+                release: async () => {
+                        if (released) return;
+
+                        released = true;
+                        clearTimeout(renewalTimer);
+
+                        await monitorLockRedisClient.eval(
+                                RELEASE_LOCK_SCRIPT,
+                                1,
+                                lockKey,
+                                lockToken,
+                        );
+                },
+        };
 }

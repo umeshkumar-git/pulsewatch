@@ -589,40 +589,65 @@ describe("processMonitorCheck", () => {
 });
 
 function createMockTransport(
-	statusCode: number,
-	headers: Record<string, string> = {},
+        statusCode: number,
+        headers: Record<string, string> = {},
+        bodyChunks: Buffer[] = [],
 ) {
-	const capturedOptions: https.RequestOptions[] = [];
+        const capturedOptions: https.RequestOptions[] = [];
+        let responseMock:
+                | (http.IncomingMessage & {
+                        destroy: ReturnType<typeof vi.fn>;
+                })
+                | undefined;
 
-	const spyImplementation = (
-		options: https.RequestOptions,
-		callback?: (res: http.IncomingMessage) => void,
-	) => {
-		capturedOptions.push(options);
+        const spyImplementation = (
+                options: https.RequestOptions,
+                callback?: (res: http.IncomingMessage) => void,
+        ) => {
+                capturedOptions.push(options);
 
-		const req = new EventEmitter() as http.ClientRequest;
-		req.end = (() => {
-			const res = new EventEmitter() as http.IncomingMessage;
-			res.statusCode = statusCode;
-			res.headers = headers;
-			res.resume = () => res;
+                const req = new EventEmitter() as http.ClientRequest;
 
-			callback?.(res);
+                req.end = (() => {
+                        const res = new EventEmitter() as http.IncomingMessage & {
+                                destroy: ReturnType<typeof vi.fn>;
+                        };
 
-			queueMicrotask(() => {
-				res.emit("end");
-			});
+                        let destroyed = false;
 
-			return req;
-		}) as unknown as http.ClientRequest["end"];
-		req.destroy = (() => req) as unknown as http.ClientRequest["destroy"];
+                        res.statusCode = statusCode;
+                        res.headers = headers;
+                        res.destroy = vi.fn(() => {
+                                destroyed = true;
+                                return res;
+                        });
 
-		return req;
-	};
+                        responseMock = res;
+                        callback?.(res);
 
-	return { capturedOptions, spyImplementation };
+                        queueMicrotask(() => {
+                                for (const chunk of bodyChunks) {
+                                        if (destroyed) break;
+                                        res.emit("data", chunk);
+                                }
+
+                                if (!destroyed) res.emit("end");
+                        });
+
+                        return req;
+                }) as unknown as http.ClientRequest["end"];
+
+                req.destroy = (() => req) as unknown as http.ClientRequest["destroy"];
+
+                return req;
+        };
+
+        return {
+                capturedOptions,
+                spyImplementation,
+                getResponse: () => responseMock,
+        };
 }
-
 describe("performHttpCheck", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -805,6 +830,36 @@ describe("performHttpCheck", () => {
 			expect(result.errorMessage).toBe(`HTTP ${statusCode}`);
 		},
 	);
+it("rejects and destroys responses exceeding the body size limit", async () => {
+        mockedLookup.mockResolvedValue([
+                { address: "93.184.216.34", family: 4 },
+        ]);
+
+        const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+
+        const { spyImplementation, getResponse } = createMockTransport(
+                200,
+                {},
+                [oversizedBody],
+        );
+
+        vi.spyOn(https, "request").mockImplementation(
+                spyImplementation as unknown as typeof https.request,
+        );
+
+        const result = await performHttpCheck(
+                "https://example.com/",
+                "GET",
+                5000,
+        );
+
+        expect(result.success).toBe(false);
+        expect(result.statusCode).toBeNull();
+        expect(result.errorMessage).toBe(
+                "Response body exceeds 65536 bytes",
+        );
+        expect(getResponse()?.destroy).toHaveBeenCalledOnce();
+});
 
 	it("returns timeout error when request exceeds timeoutMs", async () => {
 		vi.useFakeTimers();
