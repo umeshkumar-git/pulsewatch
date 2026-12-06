@@ -115,4 +115,10 @@ describe("enqueuePendingNotifications", () => {
 
                 expect(enqueueFn).not.toHaveBeenCalled();
         });
+        it("continues enqueueing when an individual notification fails", async () => {
+                findManyMock.mockResolvedValueOnce([{ id: "notification-1" }, { id: "notification-2" }, { id: "notification-3" }]).mockResolvedValueOnce([]);
+                const enqueueFn = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Redis unavailable")).mockResolvedValueOnce(undefined);
+                await expect(enqueuePendingNotifications(3, enqueueFn)).resolves.toBe(2);
+                expect(enqueueFn).toHaveBeenCalledTimes(3);
+        });
 });

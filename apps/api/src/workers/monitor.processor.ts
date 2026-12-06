@@ -16,6 +16,10 @@ import {
 import { acquireMonitorLock } from "./monitor-lock";
 import type { MonitorJobData } from "../queues/monitor.queue";
 
+const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
+const TRANSACTION_MAX_WAIT_MS = 5_000;
+const TRANSACTION_TIMEOUT_MS = 10_000;
+
 export interface HttpCheckResult {
 	success: boolean;
 	statusCode: number | null;
@@ -73,15 +77,21 @@ export async function processMonitorCheck(
 		}
 
 		// Claim a new generation before starting the HTTP request.
-		const generations = await prisma.$transaction(async (tx) => {
-			return tx.$queryRaw<{ check_generation: bigint }[]>`
+		const generations = await prisma.$transaction(
+			async (tx) => {
+				return tx.$queryRaw<{ check_generation: bigint }[]>`
                                  UPDATE monitors
                                 SET check_generation = check_generation + 1
                                 WHERE id = ${monitor.id}::uuid
                                   AND enabled = true
                                 RETURNING check_generation
                         `;
-		});
+			},
+			{
+				maxWait: TRANSACTION_MAX_WAIT_MS,
+				timeout: TRANSACTION_TIMEOUT_MS,
+			},
+		);
 
 		if (generations.length === 0) {
 			return;
@@ -278,7 +288,12 @@ export async function processMonitorCheck(
 			}
 
 			return createdNotificationIds;
-		});
+		},
+		{
+			maxWait: TRANSACTION_MAX_WAIT_MS,
+			timeout: TRANSACTION_TIMEOUT_MS,
+		},
+		);
 
 		if (notificationIds === null) {
 			return;
@@ -420,21 +435,32 @@ export async function performHttpCheck(
 					: {}),
 			};
 
-			const onResponse = (response: http.IncomingMessage) => {
-				const code = response.statusCode ?? 0;
+                        const onResponse = (response: http.IncomingMessage) => {
+                                const code = response.statusCode ?? 0;
+                                let receivedBytes = 0;
 
-				// Do not follow redirects automatically.
-				response.resume();
+                                response.on("data", (chunk: Buffer | string) => {
+                                        if (settled) return;
 
-				response.once("end", () => {
-					finish(undefined, code);
-				});
+                                        receivedBytes += Buffer.isBuffer(chunk)
+                                                ? chunk.length
+                                                : Buffer.byteLength(chunk);
 
-				response.once("error", (error) => {
-					finish(error);
-				});
-			};
+                                        if (receivedBytes > MAX_RESPONSE_BODY_BYTES) {
+                                                finish(new Error("Response body exceeds 65536 bytes"));
+                                                response.destroy();
+                                        }
+                                });
 
+                                response.once("end", () => {
+                                        finish(undefined, code);
+                                });
+
+                                response.once("error", (error) => {
+                                        finish(error);
+                                });
+                        };
+			// Do not follow redirects automatically.
 			const request =
 				parsedUrl.protocol === "https:"
 					? https.request(options, onResponse)

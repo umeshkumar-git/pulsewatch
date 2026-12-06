@@ -150,6 +150,32 @@ export function isBlockedHostname(hostname: string): boolean {
 	);
 }
 
+const DNS_RESOLUTION_TIMEOUT_MS = 3_000;
+
+function lookupWithTimeout(hostname: string): Promise<LookupAddress[]> {
+        return new Promise((resolve, reject) => {
+                let settled = false;
+                const timer = setTimeout(() => {
+                        settled = true;
+                        reject(new Error("DNS_RESOLUTION_FAILED"));
+                }, DNS_RESOLUTION_TIMEOUT_MS);
+                lookup(hostname, { all: true, verbatim: true }).then(
+                        (addresses) => {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(timer);
+                                resolve(addresses);
+                        },
+                        () => {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(timer);
+                                reject(new Error("DNS_RESOLUTION_FAILED"));
+                        },
+                );
+        });
+}
+
 export async function resolveSafeAddress(
 	hostname: string,
 ): Promise<{ address: string; family: 4 | 6 }> {
@@ -180,10 +206,7 @@ export async function resolveSafeAddress(
 	let addresses: LookupAddress[];
 
 	try {
-		addresses = await lookup(cleanHostname, {
-			all: true,
-			verbatim: true,
-		});
+		addresses = await lookupWithTimeout(cleanHostname);
 	} catch {
 		throw new Error("DNS_RESOLUTION_FAILED");
 	}

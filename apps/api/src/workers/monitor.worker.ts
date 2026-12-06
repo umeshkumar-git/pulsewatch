@@ -1,6 +1,6 @@
 import { Worker } from "bullmq";
 
-import { redisConnection } from "../config/redis";
+import { redisConnection, closeRedisClient } from "../config/redis";
 import { prisma } from "../config/database";
 
 import {
@@ -12,8 +12,15 @@ import {
 import { notificationQueue } from "../queues/notification.queue";
 import { processMonitorCheck } from "./monitor.processor";
 
+const WORKER_CLOSE_TIMEOUT_MS = 15_000;
+const WORKER_FORCE_CLOSE_TIMEOUT_MS = 3_000;
 let worker: Worker<MonitorJobData> | undefined;
 let shuttingDown = false;
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+        let t: ReturnType<typeof setTimeout>;
+        const to = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms); t.unref(); });
+        return Promise.race([promise, to]).finally(() => clearTimeout(t));
+}
 
 /**
  * Restore recurring schedules for all enabled monitors.
@@ -115,11 +122,22 @@ async function shutdown(signal: string): Promise<void> {
 
         try {
                 if (worker) {
-                        await worker.close();
+                        try {
+                                await withTimeout(worker.close(), WORKER_CLOSE_TIMEOUT_MS, "worker.close()");
+                        } catch (error) {
+                                console.error("[Worker] Graceful close timed out; forcing close:", error);
+                                try {
+                                        await withTimeout(worker.close(true), WORKER_FORCE_CLOSE_TIMEOUT_MS, "worker.close(true)");
+                                } catch (forceError) {
+                                        console.error("[Worker] Forced close failed. Exiting without closing dependencies:", forceError);
+                                        process.exit(1);
+                                        return;
+                                }
+                        }
                 }
-
                 await monitorQueue.close();
                 await notificationQueue.close();
+                await closeRedisClient();
                 await prisma.$disconnect();
 
                 console.log("[Worker] Shutdown complete");
@@ -142,6 +160,7 @@ startWorker().catch(async (error: unknown) => {
         try {
                 await monitorQueue.close();
                 await notificationQueue.close();
+                await closeRedisClient();
                 await prisma.$disconnect();
         } catch (cleanupError) {
                 console.error("[Worker] Startup cleanup failed:", cleanupError);
