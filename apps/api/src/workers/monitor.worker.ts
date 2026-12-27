@@ -1,19 +1,40 @@
 import { Worker } from "bullmq";
+import { logger } from "../utils/logger";
 
-import { redisConnection } from "../config/redis";
+import { redisConnection, closeRedisClient } from "../config/redis";
 import { prisma } from "../config/database";
 
 import {
-        monitorQueue,
-        scheduleMonitorCheck,
-        type MonitorJobData,
+	monitorQueue,
+	scheduleMonitorCheck,
+	type MonitorJobData,
 } from "../queues/monitor.queue";
 
 import { notificationQueue } from "../queues/notification.queue";
 import { processMonitorCheck } from "./monitor.processor";
 
+const WORKER_CLOSE_TIMEOUT_MS = 15_000;
 let worker: Worker<MonitorJobData> | undefined;
 let shuttingDown = false;
+
+function withTimeout<T>(
+	promise: Promise<T>,
+	ms: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout>;
+
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`${label} timed out after ${ms}ms`)),
+			ms,
+		);
+	});
+
+	return Promise.race([promise, timeout]).finally(() => {
+		clearTimeout(timer);
+	});
+}
 
 /**
  * Restore recurring schedules for all enabled monitors.
@@ -23,129 +44,201 @@ let shuttingDown = false;
  * - Updates schedules when the interval changes.
  */
 async function reconcileMonitorSchedulers(): Promise<void> {
-        console.log("[Worker] Starting monitor scheduler reconciliation...");
+	logger.info({
+		component: "monitor-worker",
+		event: "monitor.scheduler_reconciliation.started",
+		message: "Monitor scheduler reconciliation started",
+	});
 
-        const monitors = await prisma.monitor.findMany({
-                where: {
-                        enabled: true,
-                },
-                select: {
-                        id: true,
-                        name: true,
-                        intervalSeconds: true,
-                },
-        });
+	const monitors = await prisma.monitor.findMany({
+		where: {
+			enabled: true,
+		},
+		select: {
+			id: true,
+			intervalSeconds: true,
+		},
+	});
 
-        let reconciled = 0;
+	let reconciled = 0;
 
-        for (const monitor of monitors) {
-                await scheduleMonitorCheck(
-                        monitor.id,
-                        monitor.intervalSeconds,
-                );
+	for (const monitor of monitors) {
+		await scheduleMonitorCheck(monitor.id, monitor.intervalSeconds);
 
-                reconciled++;
+		reconciled++;
 
-                console.log(
-                        `[Worker] Scheduler restored: ${monitor.name} (${monitor.intervalSeconds}s)`,
-                );
-        }
+		logger.debug({
+			component: "monitor-worker",
+			event: "monitor.scheduler.restored",
+			message: "Monitor scheduler restored",
+			monitorId: monitor.id,
+		});
+	}
 
-        console.log(
-                `[Worker] Scheduler reconciliation complete. ${reconciled} enabled monitor(s) processed.`,
-        );
+	logger.info({
+		component: "monitor-worker",
+		event: "monitor.scheduler_reconciliation.completed",
+		message: "Monitor scheduler reconciliation completed",
+		dueCount: reconciled,
+	});
 }
 
 /**
  * Start the worker only after scheduler reconciliation succeeds.
  */
 async function startWorker(): Promise<void> {
-        await reconcileMonitorSchedulers();
+	await reconcileMonitorSchedulers();
 
-        if (shuttingDown) {
-                return;
-        }
+	if (shuttingDown) {
+		return;
+	}
 
-        worker = new Worker<MonitorJobData>(
-                "monitor-checks",
+	worker = new Worker<MonitorJobData>(
+		"monitor-checks",
 
-                async (job) => {
-                        if (job.name !== "check-monitor") {
-                                throw new Error(`Unknown job type: ${job.name}`);
-                        }
+		async (job) => {
+			if (job.name !== "check-monitor") {
+				throw new Error(`Unknown job type: ${job.name}`);
+			}
 
-                        await processMonitorCheck(job.data);
-                },
+			await processMonitorCheck(job.data);
+		},
 
-                {
-                        connection: redisConnection,
-                        concurrency: 10,
-                },
-        );
+		{
+			connection: redisConnection,
+			concurrency: 10,
+		},
+	);
 
-        worker.on("ready", () => {
-                console.log("[Worker] Monitoring worker is ready");
-        });
+	worker.on("ready", () => {
+		logger.info({
+			component: "monitor-worker",
+			event: "monitor.worker.ready",
+			message: "Monitoring worker is ready",
+		});
+	});
 
-        worker.on("active", (job) => {
-                console.log(`[Worker] Started job ${job.id}`);
-        });
+	worker.on("active", () => {
+		logger.debug({
+			component: "monitor-worker",
+			event: "monitor.job.started",
+			message: "Monitor job started",
+		});
+	});
 
-        worker.on("completed", (job) => {
-                console.log(`[Worker] Completed job ${job.id}`);
-        });
+	worker.on("completed", () => {
+		logger.debug({
+			component: "monitor-worker",
+			event: "monitor.job.completed",
+			message: "Monitor job completed",
+		});
+	});
 
-        worker.on("failed", (job, error) => {
-                console.error(`[Worker] Job ${job?.id} failed:`, error.message);
-        });
+	worker.on("failed", (_job, error) => {
+		logger.error({
+			component: "monitor-worker",
+			event: "monitor.job.failed",
+			message: "Monitor job failed",
+			error,
+		});
+	});
 
-        worker.on("error", (error) => {
-                console.error("[Worker] Redis/worker error:", error);
-        });
+	worker.on("error", (error) => {
+		logger.error({
+			component: "monitor-worker",
+			event: "monitor.worker.error",
+			message: "Monitoring worker encountered an error",
+			error,
+		});
+	});
 }
 
+/**
+ * Gracefully shut down the worker.
+ *
+ * If active jobs cannot drain within the deadline, terminate the process
+ * without closing shared connections underneath potentially active work.
+ */
 async function shutdown(signal: string): Promise<void> {
-        if (shuttingDown) {
-                return;
-        }
+	if (shuttingDown) {
+		return;
+	}
 
-        shuttingDown = true;
+	shuttingDown = true;
 
-        console.log(`[Worker] Received ${signal}. Shutting down...`);
+	logger.info({
+		component: "monitor-worker",
+		event: "monitor.worker.shutdown_started",
+		message: `Monitoring worker shutdown started (${signal})`,
+	});
 
-        try {
-                if (worker) {
-                        await worker.close();
-                }
+	try {
+		if (worker) {
+			try {
+				await withTimeout(
+					worker.close(),
+					WORKER_CLOSE_TIMEOUT_MS,
+					"worker.close()",
+				);
+			} catch (error) {
+				logger.error({
+					component: "monitor-worker",
+					event: "monitor.worker.graceful_close_failed",
+					message: "Worker could not close gracefully; exiting without closing dependencies",
+					error,
+				});
 
-                await monitorQueue.close();
-                await notificationQueue.close();
-                await prisma.$disconnect();
+				process.exit(1);
+				return;
+			}
+		}
 
-                console.log("[Worker] Shutdown complete");
-                process.exit(0);
-        } catch (error) {
-                console.error("[Worker] Shutdown failed:", error);
-                process.exit(1);
-        }
+		await monitorQueue.close();
+		await notificationQueue.close();
+		await closeRedisClient();
+		await prisma.$disconnect();
+
+		logger.info({
+			component: "monitor-worker",
+			event: "monitor.worker.shutdown_completed",
+			message: "Monitoring worker shutdown completed",
+		});
+		process.exit(0);
+	} catch (error) {
+		logger.error({
+			component: "monitor-worker",
+			event: "monitor.worker.shutdown_failed",
+			message: "Monitoring worker shutdown failed",
+			error,
+		});
+		process.exit(1);
+	}
 }
 
 process.once("SIGINT", () => void shutdown("SIGINT"));
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
 startWorker().catch(async (error: unknown) => {
-        console.error(
-                "[Worker] Startup failed. Monitoring worker was not started:",
-                error,
-        );
+	logger.error({
+		component: "monitor-worker",
+		event: "monitor.worker.startup_failed",
+		message: "Monitoring worker startup failed; worker was not started",
+		error,
+	});
 
-        try {
-                await monitorQueue.close();
-                await notificationQueue.close();
-                await prisma.$disconnect();
-        } catch (cleanupError) {
-                console.error("[Worker] Startup cleanup failed:", cleanupError);
-        }
+	try {
+		await monitorQueue.close();
+		await notificationQueue.close();
+		await closeRedisClient();
+		await prisma.$disconnect();
+	} catch (cleanupError) {
+		logger.error({
+			component: "monitor-worker",
+			event: "monitor.worker.startup_cleanup_failed",
+			message: "Monitoring worker startup cleanup failed",
+			error: cleanupError,
+		});
+	}
 
-        process.exit(1);
+	process.exit(1);
 });

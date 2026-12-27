@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logger } from "../../utils/logger";
 
 import {
 	createMonitor,
@@ -35,7 +36,13 @@ function handleError(error: unknown, res: Response) {
 		});
 	}
 
-	console.error("Monitor controller error:", error);
+	logger.error({
+		component: "monitor-controller",
+		event: "monitor.controller.error",
+		message: "Monitor request failed unexpectedly",
+		requestId: res.getHeader("x-request-id")?.toString(),
+		error,
+	});
 
 	return res.status(500).json({
 		success: false,

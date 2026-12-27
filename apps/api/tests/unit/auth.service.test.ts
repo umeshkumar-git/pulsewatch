@@ -286,15 +286,24 @@ describe("Auth service", () => {
 			expect(prismaMock.refreshSession.updateMany).not.toHaveBeenCalled();
 		});
 
-		it("revokes the matching active refresh session", async () => {
-			await logoutUser("active-refresh-token");
-			expect(prismaMock.refreshSession.updateMany).toHaveBeenCalledWith(
-				expect.objectContaining({
-					where: expect.objectContaining({
-						revokedAt: null,
-					}),
-				}),
-			);
+		it("revokes the matching active refresh session using its token hash", async () => {
+			const rawToken = "active-refresh-token";
+			const expectedHash = crypto
+				.createHash("sha256")
+				.update(rawToken)
+				.digest("hex");
+
+			await logoutUser(rawToken);
+
+			expect(prismaMock.refreshSession.updateMany).toHaveBeenCalledWith({
+				where: {
+					tokenHash: expectedHash,
+					revokedAt: null,
+				},
+				data: {
+					revokedAt: expect.any(Date),
+				},
+			});
 		});
 	});
 });

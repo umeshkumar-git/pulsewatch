@@ -1,5 +1,6 @@
 import Redis from "ioredis";
 import type { ConnectionOptions } from "bullmq";
+import { logger } from "../utils/logger";
 
 import { env } from "./env";
 
@@ -25,7 +26,12 @@ export const redisConnection: ConnectionOptions = {
 };
 export const redisClient = new Redis(redisConnection);
 redisClient.on("error", (error: Error) => {
-	console.error("[Redis] Connection error:", error.message);
+	logger.error({
+		component: "redis",
+		event: "redis.connection.error",
+		message: "Redis connection error",
+		error,
+	});
 });
 export async function closeRedisClient(): Promise<void> {
 	if (redisClient.status === "end") {
@@ -35,5 +41,9 @@ export async function closeRedisClient(): Promise<void> {
 	// Stop automatic reconnection before closing the client.
 	redisClient.disconnect();
 
-	console.log("[Redis] Client disconnected.");
+	logger.info({
+		component: "redis",
+		event: "redis.client.disconnected",
+		message: "Redis client disconnected",
+	});
 }

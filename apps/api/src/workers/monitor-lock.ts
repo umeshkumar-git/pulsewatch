@@ -36,28 +36,43 @@ export async function acquireMonitorLock(monitorId: string) {
 
 	let released = false;
 	let lost = false;
+	let renewalTimer: ReturnType<typeof setTimeout>;
 
-	const renewalTimer = setInterval(async () => {
+	const scheduleRenewal = () => {
 		if (released || lost) return;
 
-		try {
-			const renewed = await redisClient.eval(
-				RENEW_LOCK_SCRIPT,
-				1,
-				lockKey,
-				lockToken,
-				String(LOCK_TTL_MS),
-			);
+		renewalTimer = setTimeout(async () => {
+			if (released || lost) return;
 
-			if (renewed !== 1) {
-				lost = true;
+			try {
+				const renewed = await redisClient.eval(
+					RENEW_LOCK_SCRIPT,
+					1,
+					lockKey,
+					lockToken,
+					String(LOCK_TTL_MS),
+				);
+
+				if (released) return;
+
+				if (renewed !== 1) {
+					lost = true;
+					return;
+				}
+			} catch {
+				if (!released) {
+					lost = true;
+				}
+				return;
 			}
-		} catch {
-			lost = true;
-		}
-	}, LOCK_RENEW_INTERVAL_MS);
 
-	renewalTimer.unref();
+			scheduleRenewal();
+		}, LOCK_RENEW_INTERVAL_MS);
+
+		renewalTimer.unref();
+	};
+
+	scheduleRenewal();
 
 	return {
 		isLost: () => lost,
@@ -86,7 +101,7 @@ export async function acquireMonitorLock(monitorId: string) {
 			if (released) return;
 
 			released = true;
-			clearInterval(renewalTimer);
+			clearTimeout(renewalTimer);
 
 			await redisClient.eval(RELEASE_LOCK_SCRIPT, 1, lockKey, lockToken);
 		},

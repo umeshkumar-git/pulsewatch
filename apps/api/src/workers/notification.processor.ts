@@ -1,3 +1,5 @@
+import { logger } from "../utils/logger";
+import { performance } from "node:perf_hooks";
 import { prisma } from "../config/database";
 import { sendEmail } from "../services/email.service";
 import {
@@ -7,6 +9,7 @@ import {
 import type { NotificationJobData } from "../queues/notification.queue";
 
 export async function processNotification(data: NotificationJobData) {
+	const startedAt = performance.now();
         const notification = await prisma.notification.findUnique({
                 where: { id: data.notificationId },
                 include: {
@@ -95,13 +98,25 @@ export async function processNotification(data: NotificationJobData) {
         });
 
         if (completed.count !== 1) {
-                console.error(
-                        `[Email Worker] SMTP accepted notification ${notification.id}, but its database state changed before SENT could be recorded. Manual reconciliation required.`,
-                );
+                logger.error({
+		component: "notification",
+		event: "notification.delivery.state_reconciliation_required",
+		message: "SMTP accepted notification but database state changed before SENT could be recorded",
+		notificationId: notification.id,
+		incidentId: incident.id,
+		eventType: notification.eventType,
+		durationMs: Math.round(performance.now() - startedAt),
+	});
                 return;
         }
 
-        console.log(
-                `[Email] Sent ${notification.eventType} notification ${notification.id}`,
-        );
+        logger.info({
+		component: "notification",
+		event: "notification.delivery.sent",
+		message: "Incident notification delivered successfully",
+		notificationId: notification.id,
+		incidentId: incident.id,
+		eventType: notification.eventType,
+		durationMs: Math.round(performance.now() - startedAt),
+	});
 }

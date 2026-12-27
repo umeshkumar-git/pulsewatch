@@ -1,81 +1,100 @@
-
+import { logger } from "../utils/logger";
 import { prisma } from "../config/database";
 
 export async function recoverStaleSendingNotifications(
-        now: Date = new Date(),
+	now: Date = new Date(),
 ): Promise<number> {
-        const staleBefore = new Date(now.getTime() - 2 * 60 * 1000);
+	const staleBefore = new Date(now.getTime() - 2 * 60 * 1000);
 
-        const result = await prisma.notification.updateMany({
-                where: {
-                        status: "SENDING",
-                        attemptStartedAt: {
-                                lt: staleBefore,
-                        },
-                },
-                data: {
-                        status: "DELIVERY_UNKNOWN",
-                        errorMessage:
-                                "Worker stopped or timed out during SMTP delivery. Manual reconciliation required.",
-                },
-        });
+	const result = await prisma.notification.updateMany({
+		where: {
+			status: "SENDING",
+			attemptStartedAt: {
+				lt: staleBefore,
+			},
+		},
+		data: {
+			status: "DELIVERY_UNKNOWN",
+			errorMessage:
+				"Worker stopped or timed out during SMTP delivery. Manual reconciliation required.",
+		},
+	});
 
-        console.log(
-                `[Email Worker] Marked ${result.count} stale SENDING notifications as DELIVERY_UNKNOWN`,
-        );
+	logger.warn({
+		component: "notification-recovery",
+		event: "notification.recovery.stale_marked",
+		message: "Stale notifications marked as DELIVERY_UNKNOWN",
+		staleCount: result.count,
+	});
 
-        return result.count;
+	return result.count;
 }
 
 export async function enqueuePendingNotifications(
-        batchSize = 500,
-        enqueueFn?: (notificationId: string) => Promise<void>,
+	batchSize = 500,
+	enqueueFn?: (notificationId: string) => Promise<void>,
 ): Promise<number> {
-        // Load BullMQ only when the local queue recovery path is used.
-        const enqueue =
-                enqueueFn ??
-                (await import("../queues/notification.queue")).enqueueNotification;
+	const enqueue =
+		enqueueFn ??
+		(await import("../queues/notification.queue")).enqueueNotification;
 
-        let cursor: string | undefined;
-        let totalRecovered = 0;
+	let cursor: string | undefined;
+	let totalEnqueued = 0;
+	let totalFailed = 0;
 
-        while (true) {
-                const pendingNotifications = await prisma.notification.findMany({
-                        where: {
-                                status: "PENDING",
-                        },
-                        select: {
-                                id: true,
-                        },
-                        take: batchSize,
-                        ...(cursor
-                                ? {
-                                          cursor: { id: cursor },
-                                          skip: 1,
-                                  }
-                                : {}),
-                        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                });
+	while (true) {
+		const pendingNotifications = await prisma.notification.findMany({
+			where: {
+				status: "PENDING",
+			},
+			select: {
+				id: true,
+			},
+			take: batchSize,
+			...(cursor
+				? {
+						cursor: { id: cursor },
+						skip: 1,
+					}
+				: {}),
+			orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+		});
 
-                if (pendingNotifications.length === 0) {
-                        break;
-                }
+		if (pendingNotifications.length === 0) {
+			break;
+		}
 
-                for (const notification of pendingNotifications) {
-                        await enqueue(notification.id);
-                }
+		for (const notification of pendingNotifications) {
+			try {
+				await enqueue(notification.id);
+				totalEnqueued++;
+			} catch (error) {
+				totalFailed++;
 
-                totalRecovered += pendingNotifications.length;
-                cursor = pendingNotifications[pendingNotifications.length - 1].id;
+				logger.error({
+			component: "notification-recovery",
+			event: "notification.recovery.enqueue_failed",
+			message: "Could not enqueue pending notification",
+			notificationId: notification.id,
+			error,
+		});
+			}
+		}
 
-                if (pendingNotifications.length < batchSize) {
-                        break;
-                }
-        }
+		cursor = pendingNotifications[pendingNotifications.length - 1].id;
 
-        console.log(
-                `[Email Worker] Recovered ${totalRecovered} pending notifications`,
-        );
+		if (pendingNotifications.length < batchSize) {
+			break;
+		}
+	}
 
-        return totalRecovered;
+	logger.info({
+		component: "notification-recovery",
+		event: "notification.recovery.completed",
+		message: "Pending notification recovery completed",
+		enqueuedCount: totalEnqueued,
+		failedCount: totalFailed,
+	});
+
+	return totalEnqueued;
 }

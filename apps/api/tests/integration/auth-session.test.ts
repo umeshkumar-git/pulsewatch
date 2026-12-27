@@ -39,26 +39,42 @@ describe("Refresh token and logout integration tests", () => {
 		expect(response.body.message).toBe("Refresh token missing");
 	});
 
-	it("logs out and revokes the refresh session", async () => {
-		const agent = request.agent(app);
-
-		const registration = await agent.post("/api/v1/auth/register").send({
-			name: "Logout Test",
-			email: `logout-${crypto.randomUUID()}@example.com`,
-			password: "TestPassword123!",
-		});
+	it("logs out, clears the cookie, and revokes the refresh session", async () => {
+		const registration = await request(app)
+			.post("/api/v1/auth/register")
+			.send({
+				name: "Logout Test",
+				email: `logout-${crypto.randomUUID()}@example.com`,
+				password: "TestPassword123!",
+			});
 
 		expect(registration.status).toBe(201);
 
-		const logoutResponse = await agent.post("/api/v1/auth/logout");
+		const originalCookie =
+			registration.headers["set-cookie"][0].split(";")[0];
+
+		expect(originalCookie).toContain("pulsewatch_refresh=");
+
+		const logoutResponse = await request(app)
+			.post("/api/v1/auth/logout")
+			.set("Cookie", originalCookie);
 
 		expect(logoutResponse.status).toBe(200);
 		expect(logoutResponse.body.success).toBe(true);
 		expect(logoutResponse.body.message).toBe("Logged out successfully");
 
-		const refreshResponse = await agent.post("/api/v1/auth/refresh");
+		const clearedCookies = logoutResponse.headers["set-cookie"];
 
-		expect(refreshResponse.status).toBe(401);
-		expect(refreshResponse.body.success).toBe(false);
+		expect(clearedCookies).toBeDefined();
+		expect(clearedCookies.join(";")).toContain("pulsewatch_refresh=");
+		expect(clearedCookies.join(";")).toContain("Expires=");
+
+		// Replay the original cookie, not the cleared cookie.
+		const replayResponse = await request(app)
+			.post("/api/v1/auth/refresh")
+			.set("Cookie", originalCookie);
+
+		expect(replayResponse.status).toBe(401);
+		expect(replayResponse.body.success).toBe(false);
 	});
 });

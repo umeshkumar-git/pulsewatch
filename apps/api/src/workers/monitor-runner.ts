@@ -1,3 +1,5 @@
+import { performance } from "node:perf_hooks";
+import { logger } from "../utils/logger";
 import { prisma } from "../config/database";
 import { closeRedisClient } from "../config/redis";
 import { processMonitorCheck } from "./monitor.processor";
@@ -20,10 +22,13 @@ async function processBatch(monitorIds: string[]): Promise<void> {
 					{ onlyIfDue: true },
 				);
 			} catch (error) {
-				console.error(
-					`[Monitor Runner] Monitor ${monitorId} failed:`,
+				logger.error({
+					component: "monitor-runner",
+					event: "monitor.run.check_failed",
+					message: "Scheduled monitor check failed",
+					monitorId,
 					error,
-				);
+				});
 			}
 		}
 	}
@@ -37,7 +42,13 @@ async function processBatch(monitorIds: string[]): Promise<void> {
 }
 
 async function main(): Promise<void> {
-	console.log("[Monitor Runner] Starting scheduled monitor run");
+	const startedAt = performance.now();
+
+	logger.info({
+		component: "monitor-runner",
+		event: "monitor.run.started",
+		message: "Scheduled monitor run started",
+	});
 
 	try {
 		const now = new Date();
@@ -62,13 +73,22 @@ async function main(): Promise<void> {
 
 		const monitorIds = dueMonitors.map((monitor) => monitor.id);
 
-		console.log(
-			`[Monitor Runner] Found ${monitorIds.length} due monitors`,
-		);
+		logger.info({
+			component: "monitor-runner",
+			event: "monitor.run.due_monitors_found",
+			message: "Due monitors retrieved",
+			dueCount: monitorIds.length,
+		});
 
 		await processBatch(monitorIds);
 
-		console.log("[Monitor Runner] Scheduled monitor run completed");
+		logger.info({
+			component: "monitor-runner",
+			event: "monitor.run.completed",
+			message: "Scheduled monitor run completed",
+			dueCount: monitorIds.length,
+			durationMs: Math.round(performance.now() - startedAt),
+		});
 	} finally {
 		await closeRedisClient();
 		await prisma.$disconnect();
@@ -76,6 +96,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-	console.error("[Monitor Runner] Fatal error:", error);
+	logger.error({
+		component: "monitor-runner",
+		event: "monitor.run.fatal_error",
+		message: "Scheduled monitor runner failed",
+		error,
+	});
 	process.exitCode = 1;
 });

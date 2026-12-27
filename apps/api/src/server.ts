@@ -4,69 +4,119 @@ import { prisma } from "./config/database";
 import app from "./app";
 import { env } from "./config/env";
 import { closeRedisClient } from "./config/redis";
+import { logger } from "./utils/logger";
 
 const server = app.listen(env.PORT, "0.0.0.0", () => {
-	console.log("--------------------------------");
-	console.log("PulseWatch API started");
-	console.log(`Environment: ${env.NODE_ENV}`);
-	console.log(`Port: ${env.PORT}`);
-	console.log(`Health: http://0.0.0.0:${env.PORT}/api/v1/health`);
-	console.log("--------------------------------");
+  logger.info({
+    component: "api-server",
+    event: "api.server.started",
+    message: `PulseWatch API started (environment=${env.NODE_ENV}, port=${env.PORT})`,
+  });
 });
 let isShuttingDown = false;
 
 async function shutdown(signal: string) {
-	if (isShuttingDown) {
-		console.log("Shutdown already in progress. Ignoring signal.");
-		return;
-	}
+  if (isShuttingDown) {
+    logger.warn({
+      component: "api-server",
+      event: "api.server.shutdown_already_in_progress",
+      message: "Shutdown already in progress; ignoring additional signal",
+    });
+    return;
+  }
 
-	isShuttingDown = true;
-	console.log(`${signal} received. Shutting down...`);
+  isShuttingDown = true;
+  logger.info({
+    component: "api-server",
+    event: "api.server.shutdown_started",
+    message: `API server shutdown started (${signal})`,
+  });
 
-	server.close(async (error) => {
-		if (error) {
-			console.error("Server shutdown error:", error);
-			process.exitCode = 1;
-		}
+  server.close(async (error) => {
+    if (error) {
+      logger.error({
+        component: "api-server",
+        event: "api.server.close_failed",
+        message: "Server shutdown failed",
+        error,
+      });
+      process.exitCode = 1;
+    }
 
-		try {
-			await closeMonitorScheduler();
-			console.log("Monitor scheduler closed.");
-		} catch (cleanupError) {
-			console.error("Monitor scheduler shutdown error:", cleanupError);
-			process.exitCode = 1;
-		}
+    try {
+      await closeMonitorScheduler();
+      logger.info({
+        component: "api-server",
+        event: "api.server.monitor_scheduler_closed",
+        message: "Monitor scheduler closed",
+      });
+    } catch (cleanupError) {
+      logger.error({
+        component: "api-server",
+        event: "api.server.monitor_scheduler_close_failed",
+        message: "Monitor scheduler shutdown failed",
+        error: cleanupError,
+      });
+      process.exitCode = 1;
+    }
 
-		try {
-			await closeNotificationScheduler();
-			console.log("Notification scheduler closed.");
-		} catch (cleanupError) {
-			console.error(
-				"Notification scheduler shutdown error:",
-				cleanupError,
-			);
-			process.exitCode = 1;
-		}
+    try {
+      await closeNotificationScheduler();
+      logger.info({
+        component: "api-server",
+        event: "api.server.notification_scheduler_closed",
+        message: "Notification scheduler closed",
+      });
+    } catch (cleanupError) {
+      logger.error({
+        component: "api-server",
+        event: "api.server.notification_scheduler_close_failed",
+        message: "Notification scheduler shutdown failed",
+        error: cleanupError,
+      });
+      process.exitCode = 1;
+    }
 
-		try {
-			await closeRedisClient();
-			console.log("Redis client disconnected.");
-		} catch (cleanupError) {
-			console.error("Redis shutdown error:", cleanupError);
-			process.exitCode = 1;
-		}
+    try {
+      await closeRedisClient();
+      logger.info({
+        component: "api-server",
+        event: "api.server.redis_disconnected",
+        message: "Redis client disconnected",
+      });
+    } catch (cleanupError) {
+      logger.error({
+        component: "api-server",
+        event: "api.server.redis_disconnect_failed",
+        message: "Redis shutdown failed",
+        error: cleanupError,
+      });
+      process.exitCode = 1;
+    }
 
-		try {
-			await prisma.$disconnect();
-			console.log("Database disconnected.");
-		} catch (cleanupError) {
-			console.error("Database shutdown error:", cleanupError);
-			process.exitCode = 1;
-		}
+    try {
+      await prisma.$disconnect();
+      logger.info({
+        component: "api-server",
+        event: "api.server.database_disconnected",
+        message: "Database disconnected",
+      });
+    } catch (cleanupError) {
+      logger.error({
+        component: "api-server",
+        event: "api.server.database_disconnect_failed",
+        message: "Database shutdown failed",
+        error: cleanupError,
+      });
+      process.exitCode = 1;
+    }
 
-		console.log("Server shutdown completed.");
-	});
+    logger.info({
+      component: "api-server",
+      event: "api.server.shutdown_completed",
+      message: "Server shutdown completed",
+    });
+  });
 }
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

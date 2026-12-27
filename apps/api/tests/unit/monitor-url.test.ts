@@ -11,6 +11,7 @@ const mockedLookup = vi.mocked(lookup);
 
 describe("validateMonitorUrl", () => {
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.clearAllMocks();
 	});
 
@@ -226,5 +227,28 @@ describe("validateMonitorUrl", () => {
 		await expect(validateMonitorUrl("https://example.com")).rejects.toThrow(
 			"DNS_RESOLUTION_FAILED",
 		);
+	});
+
+	it("rejects DNS lookups that exceed the resolution deadline", async () => {
+		vi.useFakeTimers();
+
+		mockedLookup.mockImplementation(
+			() => new Promise(() => {}) as ReturnType<typeof lookup>,
+		);
+
+		const rejection = validateMonitorUrl("https://example.com").then(
+
+			() => {
+				throw new Error("Expected DNS lookup to reject");
+			},
+			(error: unknown) => {
+				expect(error).toMatchObject({
+					message: "DNS_RESOLUTION_FAILED",
+				});
+			},
+		);
+
+		await vi.advanceTimersByTimeAsync(3_001);
+		await rejection;
 	});
 });
