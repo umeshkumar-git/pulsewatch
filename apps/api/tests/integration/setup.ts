@@ -2,12 +2,12 @@ import dotenv from "dotenv";
 import path from "node:path";
 
 const result = dotenv.config({
-	path: path.resolve(process.cwd(), ".env.test"),
+	path: path.resolve(__dirname, "../../.env.test"),
 	override: true,
 });
 
 if (result.error) {
-	throw new Error("Could not load apps/api/.env.test");
+	throw new Error("Could not load .env.test");
 }
 
 if (process.env.NODE_ENV !== "test") {

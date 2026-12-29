@@ -1,3 +1,5 @@
+import { performance } from "node:perf_hooks";
+import { logger } from "../utils/logger";
 import { prisma } from "../config/database";
 import { closeEmailTransport } from "../services/email.service";
 import { processNotification } from "./notification.processor";
@@ -23,10 +25,13 @@ async function processBatch(notificationIds: string[]): Promise<void> {
 				} catch (handlingError) {
 					// Retryable failures are rethrown by the
 					// existing handler after resetting PENDING.
-					console.error(
-						`[Email Runner] Notification ${notificationId} processing failed:`,
-						handlingError,
-					);
+					logger.error({
+						component: "notification-runner",
+						event: "notification.run.failure_handling_failed",
+						message: "Notification failure handling failed",
+						notificationId,
+						error: handlingError,
+					});
 				}
 			}
 		}
@@ -43,7 +48,13 @@ async function processBatch(notificationIds: string[]): Promise<void> {
 }
 
 async function main(): Promise<void> {
-	console.log("[Email Runner] Starting scheduled notification run");
+	const startedAt = performance.now();
+
+	logger.info({
+		component: "notification-runner",
+		event: "notification.run.started",
+		message: "Scheduled notification run started",
+	});
 
 	try {
 		const requiredSmtpSettings = [
@@ -58,9 +69,11 @@ async function main(): Promise<void> {
 		);
 
 		if (missingSmtpSettings.length > 0) {
-			console.log(
-				`[Email Runner] Skipping run: missing SMTP settings (${missingSmtpSettings.join(", ")})`,
-			);
+			logger.warn({
+				component: "notification-runner",
+				event: "notification.run.skipped",
+				message: "Scheduled notification run skipped because SMTP settings are missing",
+			});
 			return;
 		}
 
@@ -83,13 +96,22 @@ async function main(): Promise<void> {
 			(notification) => notification.id,
 		);
 
-		console.log(
-			`[Email Runner] Found ${notificationIds.length} pending notifications`,
-		);
+		logger.info({
+			component: "notification-runner",
+			event: "notification.run.pending_notifications_found",
+			message: "Pending notifications retrieved",
+			dueCount: notificationIds.length,
+		});
 
 		await processBatch(notificationIds);
 
-		console.log("[Email Runner] Scheduled notification run completed");
+		logger.info({
+			component: "notification-runner",
+			event: "notification.run.completed",
+			message: "Scheduled notification run completed",
+			dueCount: notificationIds.length,
+			durationMs: Math.round(performance.now() - startedAt),
+		});
 	} finally {
 		closeEmailTransport();
 		await prisma.$disconnect();
@@ -97,6 +119,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-	console.error("[Email Runner] Fatal error:", error);
+	logger.error({
+		component: "notification-runner",
+		event: "notification.run.fatal_error",
+		message: "Scheduled notification run failed",
+		error,
+	});
 	process.exitCode = 1;
 });

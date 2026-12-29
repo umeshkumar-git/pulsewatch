@@ -83,14 +83,25 @@ acquireMonitorLockMock.mockResolvedValue({
 });
 
 describe("processMonitorCheck", () => {
+	let transactionOptions: Array<{
+		maxWait?: number;
+		timeout?: number;
+	}>;
 	beforeEach(() => {
 		vi.clearAllMocks();
 
 		prismaMock.monitor.findUnique.mockResolvedValue(monitor);
 
+		transactionOptions = [];
+
 		prismaMock.$transaction.mockImplementation(
-			async (callback: (tx: typeof txMock) => Promise<unknown>) =>
-				callback(txMock),
+			async (
+				callback: (tx: typeof txMock) => Promise<unknown>,
+				options?: { maxWait?: number; timeout?: number },
+			) => {
+				transactionOptions.push(options ?? {});
+				return callback(txMock);
+			},
 		);
 
 		txMock.$queryRaw
@@ -112,6 +123,23 @@ describe("processMonitorCheck", () => {
 		});
 
 		enqueueNotificationMock.mockResolvedValue(undefined);
+	});
+	it("uses bounded options for both database transactions", async () => {
+		const checkHttp = vi.fn().mockResolvedValue({
+			success: true,
+			statusCode: 200,
+			latencyMs: 50,
+			errorMessage: null,
+		});
+
+		await processMonitorCheck({ monitorId: monitor.id }, checkHttp);
+
+		expect(transactionOptions).toHaveLength(2);
+
+		expect(transactionOptions).toEqual([
+			{ maxWait: 5000, timeout: 10000 },
+			{ maxWait: 5000, timeout: 10000 },
+		]);
 	});
 	it("skips a cloud check when the monitor is not due yet", async () => {
 		const releaseMock = vi.fn().mockResolvedValue(undefined);
@@ -507,10 +535,16 @@ describe("processMonitorCheck", () => {
 		).resolves.toBeUndefined();
 
 		expect(releaseMock).toHaveBeenCalledOnce();
-		expect(errorSpy).toHaveBeenCalledWith(
-			`[Monitor] Failed to release lock for monitor ${monitor.id}:`,
-			expect.any(Error),
-		);
+		expect(errorSpy).toHaveBeenCalledOnce();
+		const logged = JSON.parse(String(errorSpy.mock.calls[0][0]));
+		expect(logged).toMatchObject({
+			level: "error",
+			component: "monitor",
+			event: "monitor.lock.release_failed",
+			monitorId: monitor.id,
+			errorName: "Error",
+			errorMessage: "Redis unavailable",
+		});
 
 		expect(txMock.checkResult.create).toHaveBeenCalledOnce();
 
@@ -597,7 +631,7 @@ function createMockTransport(
         let responseMock:
                 | (http.IncomingMessage & {
                         destroy: ReturnType<typeof vi.fn>;
-                })
+                  })
                 | undefined;
 
         const spyImplementation = (
@@ -631,7 +665,9 @@ function createMockTransport(
                                         res.emit("data", chunk);
                                 }
 
-                                if (!destroyed) res.emit("end");
+                                if (!destroyed) {
+                                        res.emit("end");
+                                }
                         });
 
                         return req;
@@ -648,6 +684,7 @@ function createMockTransport(
                 getResponse: () => responseMock,
         };
 }
+
 describe("performHttpCheck", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -894,6 +931,27 @@ it("rejects and destroys responses exceeding the body size limit", async () => {
 
 		vi.useRealTimers();
 	});
+});
+
+it("rejects and destroys responses exceeding the body size limit", async () => {
+	mockedLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+
+	const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+
+	const { spyImplementation, getResponse } = createMockTransport(200, {}, [
+		oversizedBody,
+	]);
+
+	vi.spyOn(https, "request").mockImplementation(
+		spyImplementation as unknown as typeof https.request,
+	);
+
+	const result = await performHttpCheck("https://example.com/", "GET", 5000);
+
+	expect(result.success).toBe(false);
+	expect(result.statusCode).toBeNull();
+	expect(result.errorMessage).toBe("Response body exceeds 65536 bytes");
+	expect(getResponse()?.destroy).toHaveBeenCalledOnce();
 });
 
 describe("processMonitorCheck edge cases", () => {

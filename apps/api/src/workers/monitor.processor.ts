@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 import { evaluateMonitorState } from "./monitor-state";
 import { enqueueNotification } from "../queues/notification-scheduler";
 import type { LookupAddress, LookupOptions } from "node:dns";
@@ -40,52 +41,53 @@ export async function processMonitorCheck(
 ) {
 	const lock = await acquireMonitorLock(data.monitorId);
 
-	// Another worker is already checking this monitor.
 	if (!lock) {
-		console.log(
-			`[Monitor] Skipping ${data.monitorId}: check already in progress`,
-		);
+		logger.info({
+			component: "monitor",
+			event: "monitor.check.skipped",
+			message:
+				"Monitor check skipped because another worker holds the lock",
+			monitorId: data.monitorId,
+		});
 		return;
 	}
 
 	try {
 		const monitor = await prisma.monitor.findUnique({
-			where: {
-				id: data.monitorId,
-			},
+			where: { id: data.monitorId },
 		});
 
 		if (!monitor || !monitor.enabled) {
 			return;
 		}
-		// Scheduled cloud runs must not check monitors that were
-		// rescheduled after the runner selected them.
+
 		if (
 			options.onlyIfDue &&
 			monitor.nextCheckAt &&
 			monitor.nextCheckAt.getTime() > Date.now()
 		) {
-			console.log(
-				`[Monitor] Skipping ${monitor.name}: next check is not due yet`,
-			);
+			logger.info({
+				component: "monitor",
+				event: "monitor.check.not_due",
+				message: "Monitor check skipped because it is not due",
+				monitorId: monitor.id,
+			});
 			return;
 		}
 
-		// Verify Redis lock ownership before claiming a generation.
 		if (!(await lock.assertOwned())) {
 			return;
 		}
 
-		// Claim a new generation before starting the HTTP request.
 		const generations = await prisma.$transaction(
 			async (tx) => {
 				return tx.$queryRaw<{ check_generation: bigint }[]>`
-                                 UPDATE monitors
-                                SET check_generation = check_generation + 1
-                                WHERE id = ${monitor.id}::uuid
-                                  AND enabled = true
-                                RETURNING check_generation
-                        `;
+					UPDATE monitors
+					SET check_generation = check_generation + 1
+					WHERE id = ${monitor.id}::uuid
+					  AND enabled = true
+					RETURNING check_generation
+				`;
 			},
 			{
 				maxWait: TRANSACTION_MAX_WAIT_MS,
@@ -99,9 +101,13 @@ export async function processMonitorCheck(
 
 		const generation = generations[0].check_generation;
 
-		console.log(
-			`[Monitor] Checking ${monitor.name} (${monitor.url}), generation ${generation}`,
-		);
+		logger.info({
+			component: "monitor",
+			event: "monitor.check.started",
+			message: "Monitor check started",
+			monitorId: monitor.id,
+			generation: String(generation),
+		});
 
 		const result = await checkHttp(
 			monitor.url,
@@ -109,221 +115,224 @@ export async function processMonitorCheck(
 			monitor.timeoutMs,
 		);
 
-		// Do not save a result if this worker lost its Redis lock.
 		if (!(await lock.assertOwned())) {
-			console.warn(
-				`[Monitor] Discarding result for ${monitor.name}: lock lost`,
-			);
+			logger.warn({
+				component: "monitor",
+				event: "monitor.check.result_discarded",
+				message:
+					"Monitor result discarded because lock ownership was lost",
+				monitorId: monitor.id,
+				generation: String(generation),
+			});
 			return;
 		}
 
-		// Save the result only if this is still the latest generation.
-		const notificationIds = await prisma.$transaction(async (tx) => {
-			const createdNotificationIds: string[] = [];
+		const notificationIds = await prisma.$transaction(
+			async (tx) => {
+				const createdNotificationIds: string[] = [];
 
-			const lockedMonitors = await tx.$queryRaw<{ id: string }[]>`
-                                SELECT id
-                                FROM monitors
-                                WHERE id = ${monitor.id}::uuid
-                                FOR UPDATE
-                        `;
+				const lockedMonitors = await tx.$queryRaw<{ id: string }[]>`
+					SELECT id
+					FROM monitors
+					WHERE id = ${monitor.id}::uuid
+					FOR UPDATE
+				`;
 
-			if (lockedMonitors.length === 0) {
-				return null;
-			}
+				if (lockedMonitors.length === 0) {
+					return null;
+				}
 
-			const currentMonitor = await tx.monitor.findFirst({
-				where: {
-					id: monitor.id,
-					enabled: true,
-				},
-			});
+				const currentMonitor = await tx.monitor.findFirst({
+					where: {
+						id: monitor.id,
+						enabled: true,
+					},
+				});
 
-			if (
-				!currentMonitor ||
-				currentMonitor.checkGeneration !== generation
-			) {
-				console.log(
-					`[Monitor] Discarding stale result for ${monitor.name}`,
+				if (
+					!currentMonitor ||
+					currentMonitor.checkGeneration !== generation
+				) {
+					logger.warn({
+						component: "monitor",
+						event: "monitor.check.stale_result",
+						message:
+							"Monitor result discarded because a newer generation exists",
+						monitorId: monitor.id,
+						generation: String(generation),
+					});
+					return null;
+				}
+
+				const checkedAt = new Date();
+
+				const nextCheckAt = new Date(
+					checkedAt.getTime() + currentMonitor.intervalSeconds * 1000,
 				);
-				return null;
-			}
 
-			const checkedAt = new Date();
-
-			const nextCheckAt = new Date(
-				checkedAt.getTime() + currentMonitor.intervalSeconds * 1000,
-			);
-
-			await tx.checkResult.create({
-				data: {
-					monitorId: monitor.id,
-					statusCode: result.statusCode,
-					latencyMs: result.latencyMs,
-					success: result.success,
-					errorMessage: result.errorMessage,
-					checkedAt,
-				},
-			});
-
-			const requiredChecks = Math.max(
-				currentMonitor.failureThreshold,
-				currentMonitor.recoveryThreshold,
-			);
-
-			const recentResults = await tx.checkResult.findMany({
-				where: {
-					monitorId: monitor.id,
-				},
-				orderBy: {
-					checkedAt: "desc",
-				},
-				take: requiredChecks,
-			});
-
-			const state = evaluateMonitorState({
-				currentStatus: currentMonitor.status,
-				failureThreshold: currentMonitor.failureThreshold,
-				recoveryThreshold: currentMonitor.recoveryThreshold,
-				recentResults: recentResults.map((check) => check.success),
-			});
-
-			const { nextStatus, consecutiveCount } = state;
-
-			await tx.monitor.update({
-				where: {
-					id: monitor.id,
-				},
-				data: {
-					status: nextStatus,
-					lastCheckedAt: checkedAt,
-					nextCheckAt,
-				},
-			});
-
-			const openIncident = await tx.incident.findFirst({
-				where: {
-					monitorId: monitor.id,
-					status: "OPEN",
-				},
-			});
-
-			const owner = await tx.user.findUnique({
-				where: {
-					id: currentMonitor.userId,
-				},
-				select: {
-					email: true,
-				},
-			});
-
-			if (nextStatus === "DOWN" && !openIncident) {
-				const incident = await tx.incident.create({
+				await tx.checkResult.create({
 					data: {
 						monitorId: monitor.id,
+						statusCode: result.statusCode,
+						latencyMs: result.latencyMs,
+						success: result.success,
+						errorMessage: result.errorMessage,
+						checkedAt,
+					},
+				});
+
+				const requiredChecks = Math.max(
+					currentMonitor.failureThreshold,
+					currentMonitor.recoveryThreshold,
+				);
+
+				const recentResults = await tx.checkResult.findMany({
+					where: { monitorId: monitor.id },
+					orderBy: { checkedAt: "desc" },
+					take: requiredChecks,
+				});
+
+				const state = evaluateMonitorState({
+					currentStatus: currentMonitor.status,
+					failureThreshold: currentMonitor.failureThreshold,
+					recoveryThreshold: currentMonitor.recoveryThreshold,
+					recentResults: recentResults.map((check) => check.success),
+				});
+
+				const { nextStatus, consecutiveCount } = state;
+
+				await tx.monitor.update({
+					where: { id: monitor.id },
+					data: {
+						status: nextStatus,
+						lastCheckedAt: checkedAt,
+						nextCheckAt,
+					},
+				});
+
+				const openIncident = await tx.incident.findFirst({
+					where: {
+						monitorId: monitor.id,
 						status: "OPEN",
-						failureCount: consecutiveCount,
-						startedAt: checkedAt,
 					},
 				});
 
-				if (owner?.email) {
-					const notification = await tx.notification.create({
+				const owner = await tx.user.findUnique({
+					where: { id: currentMonitor.userId },
+					select: { email: true },
+				});
+
+				if (nextStatus === "DOWN" && !openIncident) {
+					const incident = await tx.incident.create({
 						data: {
-							incidentId: incident.id,
-							channel: "EMAIL",
-							eventType: "INCIDENT_OPENED",
-							recipient: owner.email,
-							status: "PENDING",
+							monitorId: monitor.id,
+							status: "OPEN",
+							failureCount: consecutiveCount,
+							startedAt: checkedAt,
 						},
 					});
 
-					createdNotificationIds.push(notification.id);
-				}
-			} else if (
-				nextStatus === "DOWN" &&
-				openIncident &&
-				!result.success
-			) {
-				await tx.incident.update({
-					where: {
-						id: openIncident.id,
-					},
-					data: {
-						failureCount: {
-							increment: 1,
-						},
-					},
-				});
-			}
+					if (owner?.email) {
+						const notification = await tx.notification.create({
+							data: {
+								incidentId: incident.id,
+								channel: "EMAIL",
+								eventType: "INCIDENT_OPENED",
+								recipient: owner.email,
+								status: "PENDING",
+							},
+						});
 
-			if (
-				nextStatus === "UP" &&
-				currentMonitor.status === "DOWN" &&
-				openIncident
-			) {
-				await tx.incident.update({
-					where: {
-						id: openIncident.id,
-					},
-					data: {
-						status: "RESOLVED",
-						resolvedAt: checkedAt,
-					},
-				});
-
-				if (owner?.email) {
-					const notification = await tx.notification.create({
+						createdNotificationIds.push(notification.id);
+					}
+				} else if (
+					nextStatus === "DOWN" &&
+					openIncident &&
+					!result.success
+				) {
+					await tx.incident.update({
+						where: { id: openIncident.id },
 						data: {
-							incidentId: openIncident.id,
-							channel: "EMAIL",
-							eventType: "INCIDENT_RESOLVED",
-							recipient: owner.email,
-							status: "PENDING",
+							failureCount: { increment: 1 },
+						},
+					});
+				}
+
+				if (
+					nextStatus === "UP" &&
+					currentMonitor.status === "DOWN" &&
+					openIncident
+				) {
+					await tx.incident.update({
+						where: { id: openIncident.id },
+						data: {
+							status: "RESOLVED",
+							resolvedAt: checkedAt,
 						},
 					});
 
-					createdNotificationIds.push(notification.id);
-				}
-			}
+					if (owner?.email) {
+						const notification = await tx.notification.create({
+							data: {
+								incidentId: openIncident.id,
+								channel: "EMAIL",
+								eventType: "INCIDENT_RESOLVED",
+								recipient: owner.email,
+								status: "PENDING",
+							},
+						});
 
-			return createdNotificationIds;
-		},
-		{
-			maxWait: TRANSACTION_MAX_WAIT_MS,
-			timeout: TRANSACTION_TIMEOUT_MS,
-		},
+						createdNotificationIds.push(notification.id);
+					}
+				}
+
+				return createdNotificationIds;
+			},
+			{
+				maxWait: TRANSACTION_MAX_WAIT_MS,
+				timeout: TRANSACTION_TIMEOUT_MS,
+			},
 		);
 
 		if (notificationIds === null) {
 			return;
 		}
 
-		// Enqueue notifications after the database transaction commits.
 		for (const notificationId of notificationIds) {
 			try {
 				await enqueueNotification(notificationId);
 			} catch (error) {
-				console.error(
-					`[Monitor] Could not enqueue notification ${notificationId}:`,
+				logger.error({
+					component: "monitor",
+					event: "monitor.notification.enqueue_failed",
+					message: "Failed to enqueue notification",
+					monitorId: monitor.id,
 					error,
-				);
+				});
 			}
 		}
 
-		console.log(
-			`[Monitor] ${monitor.name}: ${
-				result.success ? "UP" : "DOWN"
-			} | ${result.latencyMs}ms`,
-		);
+		logger.info({
+			component: "monitor",
+			event: "monitor.check.completed",
+			message: result.success
+				? "Monitor check completed successfully"
+				: "Monitor check completed with failure",
+			monitorId: monitor.id,
+			generation: String(generation),
+			latencyMs: result.latencyMs,
+		});
 	} finally {
 		try {
 			await lock.release();
 		} catch (error) {
-			console.error(
-				`[Monitor] Failed to release lock for monitor ${data.monitorId}:`,
+			logger.error({
+				component: "monitor",
+				event: "monitor.lock.release_failed",
+				message: "Failed to release monitor lock",
+				monitorId: data.monitorId,
 				error,
-			);
+			});
 		}
 	}
 }
@@ -347,7 +356,6 @@ export async function performHttpCheck(
 		}
 
 		const hostname = normalizeHostname(parsedUrl.hostname);
-
 		const pinned = await resolveSafeAddress(hostname);
 
 		const statusCode = await new Promise<number>((resolve, reject) => {
@@ -385,6 +393,7 @@ export async function performHttpCheck(
 					typeof lookupOptions === "function"
 						? lookupOptions
 						: callback;
+
 				const opts =
 					typeof lookupOptions === "function" ? {} : lookupOptions;
 
@@ -396,7 +405,10 @@ export async function performHttpCheck(
 
 				if (opts?.all) {
 					cb(null, [
-						{ address: pinned.address, family: pinned.family },
+						{
+							address: pinned.address,
+							family: pinned.family,
+						},
 					]);
 					return;
 				}
@@ -404,69 +416,60 @@ export async function performHttpCheck(
 				cb(null, pinned.address, pinned.family);
 			};
 
-			const options: https.RequestOptions = {
+			const requestOptions: https.RequestOptions = {
 				hostname: pinned.address,
 				family: pinned.family,
 				lookup: pinnedLookup as https.RequestOptions["lookup"],
-
 				port: parsedUrl.port
 					? Number(parsedUrl.port)
 					: parsedUrl.protocol === "https:"
 						? 443
 						: 80,
-
 				path: `${parsedUrl.pathname}${parsedUrl.search}`,
-
 				method,
-
 				headers: {
 					Host: parsedUrl.host,
 					"User-Agent": "PulseWatch-Monitor/1.0",
 					Accept: "*/*",
 				},
-
 				agent: false,
 				rejectUnauthorized: true,
-
-				// Keep TLS certificate verification tied to the
-				// original hostname, not the pinned IP address.
 				...(parsedUrl.protocol === "https:" && !ipaddr.isValid(hostname)
 					? { servername: hostname }
 					: {}),
 			};
 
-                        const onResponse = (response: http.IncomingMessage) => {
-                                const code = response.statusCode ?? 0;
-                                let receivedBytes = 0;
+			const onResponse = (response: http.IncomingMessage) => {
+				const code = response.statusCode ?? 0;
+				let receivedBytes = 0;
 
-                                response.on("data", (chunk: Buffer | string) => {
-                                        if (settled) return;
+				response.on("data", (chunk: Buffer | string) => {
+					if (settled) return;
 
-                                        receivedBytes += Buffer.isBuffer(chunk)
-                                                ? chunk.length
-                                                : Buffer.byteLength(chunk);
+					receivedBytes += Buffer.isBuffer(chunk)
+						? chunk.length
+						: Buffer.byteLength(chunk);
 
-                                        if (receivedBytes > MAX_RESPONSE_BODY_BYTES) {
-                                                finish(new Error("Response body exceeds 65536 bytes"));
-                                                response.destroy();
-                                        }
-                                });
+					if (receivedBytes > MAX_RESPONSE_BODY_BYTES) {
+						finish(new Error("Response body exceeds 65536 bytes"));
+						response.destroy();
+					}
+				});
 
-                                response.once("end", () => {
-                                        finish(undefined, code);
-                                });
+				response.once("end", () => {
+					finish(undefined, code);
+				});
 
-                                response.once("error", (error) => {
-                                        finish(error);
-                                });
-                        };
-			// Do not follow redirects automatically.
+				response.once("error", (error) => {
+					finish(error);
+				});
+			};
+
 			const request =
 				parsedUrl.protocol === "https:"
-					? https.request(options, onResponse)
-					: http.request(options, onResponse);
+					? https.request(requestOptions, onResponse)
+					: http.request(requestOptions, onResponse);
 
-			// Covers connection, response headers and body completion.
 			const timeout = setTimeout(() => {
 				request.destroy(new Error("Request timed out"));
 			}, timeoutMs);
@@ -481,8 +484,6 @@ export async function performHttpCheck(
 		const latencyMs = Math.round(performance.now() - startedAt);
 		const isSuccess = statusCode >= 200 && statusCode < 300;
 
-		// Only 2xx responses are treated as successful; 3xx redirects are
-		// intentionally marked unsuccessful because the redirect target is not verified.
 		return {
 			success: isSuccess,
 			statusCode,

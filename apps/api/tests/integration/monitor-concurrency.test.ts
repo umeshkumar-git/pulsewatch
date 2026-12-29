@@ -179,6 +179,7 @@ describe("Real Redis monitor concurrency integration tests", () => {
 		expect(savedResults[1].success).toBe(true);
 		expect(savedResults[1].latencyMs).toBe(150);
 	});
+
 	it("discards an older HTTP response after a newer generation completes", async () => {
 		const email = `out-of-order-${crypto.randomUUID()}@example.com`;
 

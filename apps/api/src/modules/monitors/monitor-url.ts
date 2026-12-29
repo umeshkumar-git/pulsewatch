@@ -152,28 +152,19 @@ export function isBlockedHostname(hostname: string): boolean {
 
 const DNS_RESOLUTION_TIMEOUT_MS = 3_000;
 
-function lookupWithTimeout(hostname: string): Promise<LookupAddress[]> {
-        return new Promise((resolve, reject) => {
-                let settled = false;
-                const timer = setTimeout(() => {
-                        settled = true;
-                        reject(new Error("DNS_RESOLUTION_FAILED"));
-                }, DNS_RESOLUTION_TIMEOUT_MS);
-                lookup(hostname, { all: true, verbatim: true }).then(
-                        (addresses) => {
-                                if (settled) return;
-                                settled = true;
-                                clearTimeout(timer);
-                                resolve(addresses);
-                        },
-                        () => {
-                                if (settled) return;
-                                settled = true;
-                                clearTimeout(timer);
-                                reject(new Error("DNS_RESOLUTION_FAILED"));
-                        },
-                );
-        });
+async function lookupWithTimeout(hostname: string): Promise<LookupAddress[]> {
+	let timeoutId: ReturnType<typeof setTimeout> | undefined;
+	const timeoutPromise = new Promise<never>((_, reject) => {
+		timeoutId = setTimeout(() => reject(new Error("DNS_RESOLUTION_FAILED")), DNS_RESOLUTION_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([
+			lookup(hostname, { all: true, verbatim: true }),
+			timeoutPromise,
+		]);
+	} finally {
+		if (timeoutId) clearTimeout(timeoutId);
+	}
 }
 
 export async function resolveSafeAddress(

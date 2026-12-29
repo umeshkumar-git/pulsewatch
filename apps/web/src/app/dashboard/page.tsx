@@ -1,9 +1,11 @@
 "use client";
 
+import { apiFetch, ApiError, logoutRequest, getCurrentUser } from "@/lib/api";
+import type { CurrentUser } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { apiFetch, ApiError } from "@/lib/api";
+
 import type {
 	DashboardSummary,
 	DashboardMonitor,
@@ -137,6 +139,9 @@ function DashboardSkeleton() {
 export default function DashboardPage() {
 	const router = useRouter();
 
+	const [loggingOut, setLoggingOut] = useState(false);
+	const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+
 	const [data, setData] = useState<DashboardResponse | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
@@ -147,6 +152,43 @@ export default function DashboardPage() {
 	const [analyticsPeriod, setAnalyticsPeriod] = useState(24);
 	const [analytics, setAnalytics] = useState<UptimeData | null>(null);
 	const [analyticsError, setAnalyticsError] = useState("");
+
+	const handleLogout = async () => {
+		setLoggingOut(true);
+
+		try {
+			await logoutRequest();
+		} catch (error) {
+                        console.error("Logout request failed:", error);
+                } finally {
+        router.replace("/login");
+		}
+	};
+
+	// Load the authenticated user's profile.
+	useEffect(() => {
+		let active = true;
+
+		async function loadCurrentUser() {
+			try {
+				const user = await getCurrentUser();
+
+				if (active) {
+					setCurrentUser(user);
+				}
+			} catch (err) {
+				if (active && err instanceof ApiError && err.status === 401) {
+        router.replace("/login");
+				}
+			}
+		}
+
+		void loadCurrentUser();
+
+		return () => {
+			active = false;
+		};
+	}, [router]);
 
 	const activeMonitorId = data?.monitors.some(
 		(monitor) => monitor.id === selectedMonitorId,
@@ -177,7 +219,7 @@ export default function DashboardPage() {
 				if (!active()) return;
 
 				if (err instanceof ApiError && err.status === 401) {
-					router.replace("/login");
+        router.replace("/login");
 					return;
 				}
 
@@ -195,6 +237,7 @@ export default function DashboardPage() {
 		[router, page],
 	);
 
+	// Dashboard data auto-refresh.
 	useEffect(() => {
 		let active = true;
 		let inFlight = false;
@@ -225,6 +268,7 @@ export default function DashboardPage() {
 		};
 	}, [loadDashboard, refreshVersion]);
 
+	// Load monitor analytics.
 	useEffect(() => {
 		if (!activeMonitorId) return;
 
@@ -243,7 +287,7 @@ export default function DashboardPage() {
 				if (!active) return;
 
 				if (err instanceof ApiError && err.status === 401) {
-					router.replace("/login");
+        router.replace("/login");
 					return;
 				}
 
@@ -315,12 +359,24 @@ export default function DashboardPage() {
 					</div>
 
 					<div className="flex flex-wrap items-center gap-3">
+						{currentUser && (
+							<div className="mr-2 text-right">
+								<p className="text-sm font-semibold text-white">
+									{currentUser.name}
+								</p>
+								<p className="text-xs text-slate-400">
+									{currentUser.email}
+								</p>
+							</div>
+						)}
+
 						<Link
 							href="/dashboard/status-pages"
 							className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:bg-slate-800"
 						>
 							Status pages
 						</Link>
+
 						<button
 							onClick={() =>
 								setRefreshVersion((version) => version + 1)
@@ -329,12 +385,22 @@ export default function DashboardPage() {
 						>
 							Refresh
 						</button>
+
 						<Link
 							href="/dashboard/monitors/new"
 							className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400"
 						>
 							+ Add monitor
 						</Link>
+
+						<button
+							type="button"
+							onClick={handleLogout}
+							disabled={loggingOut}
+							className="rounded-lg border border-red-900 px-4 py-2 text-sm text-red-400 transition hover:bg-red-950 disabled:opacity-50"
+						>
+							{loggingOut ? "Logging out..." : "Log out"}
+						</button>
 					</div>
 				</header>
 
@@ -398,6 +464,7 @@ export default function DashboardPage() {
 					<h2 className="mb-4 text-lg font-semibold">
 						Performance overview
 					</h2>
+
 					<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 						<StatCard
 							label="24-hour uptime"
@@ -434,6 +501,7 @@ export default function DashboardPage() {
 								{summary.totalChecks}
 							</p>
 						</div>
+
 						<div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
 							<p className="text-sm text-slate-400">
 								Successful checks
@@ -442,6 +510,7 @@ export default function DashboardPage() {
 								{summary.successfulChecks}
 							</p>
 						</div>
+
 						<div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
 							<p className="text-sm text-slate-400">
 								Failed checks
@@ -615,6 +684,7 @@ export default function DashboardPage() {
 								monitors.
 							</p>
 						</div>
+
 						<Link
 							href="/dashboard/monitors/new"
 							className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400"
@@ -696,6 +766,7 @@ export default function DashboardPage() {
 							</table>
 						</div>
 					)}
+
 					{pagination.totalPages > 1 && (
 						<div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-800 px-5 py-4">
 							<p className="text-sm text-slate-400">

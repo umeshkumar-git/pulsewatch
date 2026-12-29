@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 
 import { prisma } from "../config/database";
 import { classifyEmailError } from "../services/email-error.classifier";
@@ -21,9 +22,12 @@ export async function handleNotificationFailure(
         });
 
         if (!notification) {
-                console.warn(
-                        `[Email Worker] Notification ${notificationId} no longer exists`,
-                );
+                logger.warn({
+			component: "notification-failure-handler",
+			event: "notification.failure.not_found",
+			message: "Notification no longer exists",
+			notificationId,
+		});
                 return;
         }
 
@@ -52,16 +56,22 @@ export async function handleNotificationFailure(
         });
 
         if (result.count === 0) {
-                console.warn(
-                        `[Email Worker] Could not update ${notificationId}: it is no longer SENDING`,
-                );
+                logger.warn({
+			component: "notification-failure-handler",
+			event: "notification.failure.not_sending",
+			message: "Could not update notification because it is no longer SENDING",
+			notificationId,
+		});
                 return;
         }
 
         if (status === "DELIVERY_UNKNOWN") {
-                console.error(
-                        `[Email Worker] Delivery outcome unknown for ${notificationId}; manual reconciliation required`,
-                );
+                logger.error({
+			component: "notification-failure-handler",
+			event: "notification.failure.delivery_unknown",
+			message: "Delivery outcome unknown; manual reconciliation required",
+			notificationId,
+		});
                 return;
         }
 
@@ -69,7 +79,11 @@ export async function handleNotificationFailure(
                 throw error;
         }
 
-        console.error(
-                `[Email Worker] Notification ${notificationId} marked FAILED: ${errorMessage}`,
-        );
+        logger.error({
+		component: "notification-failure-handler",
+		event: "notification.failure.marked_failed",
+		message: "Notification marked FAILED",
+		notificationId,
+		error,
+	});
 }

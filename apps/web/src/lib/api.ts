@@ -133,3 +133,59 @@ export async function loginRequest(email: string, password: string) {
 	setAccessToken(token);
 	return result.data.user;
 }
+
+export async function registerRequest(
+	name: string,
+	email: string,
+	password: string,
+) {
+	const response = await fetch(`${API_URL}/api/v1/auth/register`, {
+		method: "POST",
+		credentials: "include",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ name, email, password }),
+	});
+
+	const result = await response.json().catch(() => null);
+
+	if (!response.ok) {
+		throw new ApiError(
+			result?.message ?? "Registration failed.",
+			response.status,
+			result?.errors?.fieldErrors ?? {},
+		);
+	}
+
+	const token = result.data?.accessToken;
+
+	if (!token) {
+		throw new ApiError("The API did not return an access token.", 500);
+	}
+
+	setAccessToken(token);
+	return result.data.user;
+}
+export async function logoutRequest(): Promise<void> {
+	try {
+		const response = await fetch(`${API_URL}/api/v1/auth/logout`, {
+			method: "POST",
+			credentials: "include",
+		});
+
+		if (!response.ok) {
+			throw new ApiError("Logout request failed.", response.status);
+		}
+	} finally {
+		setAccessToken(null);
+	}
+}
+export interface CurrentUser {
+	id: string;
+	name: string;
+	email: string;
+}
+
+export async function getCurrentUser(): Promise<CurrentUser> {
+	const result = await apiFetch<{ user: CurrentUser }>("/auth/me");
+	return result.user;
+}

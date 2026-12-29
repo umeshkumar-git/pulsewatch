@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logger } from "../../utils/logger";
 
 import {
 	createStatusPage,
@@ -35,7 +36,13 @@ function handleError(error: unknown, res: Response) {
 		});
 	}
 
-	console.error("Status page controller error:", error);
+	logger.error({
+		component: "status-page-controller",
+		event: "status_page.controller.error",
+		message: "Status page request failed unexpectedly",
+		requestId: res.getHeader("x-request-id")?.toString(),
+		error,
+	});
 
 	return res.status(500).json({
 		success: false,
