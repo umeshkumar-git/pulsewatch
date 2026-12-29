@@ -7,7 +7,7 @@ const redisMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/config/redis", () => ({
-	redisClient: redisMock,
+	monitorLockRedisClient: redisMock,
 }));
 
 vi.mock("node:crypto", () => ({
@@ -64,6 +64,7 @@ describe("acquireMonitorLock", () => {
 			"30000",
 		);
 	});
+
 	it("does not start overlapping renewal requests", async () => {
 		let resolveRenewal!: (value: number) => void;
 
@@ -98,6 +99,7 @@ describe("acquireMonitorLock", () => {
 
 		await lock!.release();
 	});
+
 	it("does not schedule another renewal when released during a pending renewal", async () => {
 		let resolveRenewal!: (value: number) => void;
 
@@ -125,6 +127,7 @@ describe("acquireMonitorLock", () => {
 		expect(redisMock.eval).toHaveBeenCalledTimes(2);
 		expect(lock!.isLost()).toBe(false);
 	});
+
 	it("confirms ownership when the token matches", async () => {
 		const lock = await acquireMonitorLock("monitor-1");
 

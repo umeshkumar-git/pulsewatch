@@ -14,6 +14,7 @@ import { notificationQueue } from "../queues/notification.queue";
 import { processMonitorCheck } from "./monitor.processor";
 
 const WORKER_CLOSE_TIMEOUT_MS = 15_000;
+
 let worker: Worker<MonitorJobData> | undefined;
 let shuttingDown = false;
 
@@ -29,6 +30,7 @@ function withTimeout<T>(
 			() => reject(new Error(`${label} timed out after ${ms}ms`)),
 			ms,
 		);
+		timer.unref();
 	});
 
 	return Promise.race([promise, timeout]).finally(() => {
@@ -95,7 +97,6 @@ async function startWorker(): Promise<void> {
 
 	worker = new Worker<MonitorJobData>(
 		"monitor-checks",
-
 		async (job) => {
 			if (job.name !== "check-monitor") {
 				throw new Error(`Unknown job type: ${job.name}`);
@@ -103,7 +104,6 @@ async function startWorker(): Promise<void> {
 
 			await processMonitorCheck(job.data);
 		},
-
 		{
 			connection: redisConnection,
 			concurrency: 10,
@@ -184,7 +184,8 @@ async function shutdown(signal: string): Promise<void> {
 				logger.error({
 					component: "monitor-worker",
 					event: "monitor.worker.graceful_close_failed",
-					message: "Worker could not close gracefully; exiting without closing dependencies",
+					message:
+						"Worker could not close gracefully; exiting without closing dependencies",
 					error,
 				});
 
@@ -203,6 +204,7 @@ async function shutdown(signal: string): Promise<void> {
 			event: "monitor.worker.shutdown_completed",
 			message: "Monitoring worker shutdown completed",
 		});
+
 		process.exit(0);
 	} catch (error) {
 		logger.error({
@@ -211,6 +213,7 @@ async function shutdown(signal: string): Promise<void> {
 			message: "Monitoring worker shutdown failed",
 			error,
 		});
+
 		process.exit(1);
 	}
 }

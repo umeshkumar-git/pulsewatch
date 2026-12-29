@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { redisClient } from "../config/redis";
+import { monitorLockRedisClient } from "../config/redis";
 
 const LOCK_TTL_MS = 30_000;
 const LOCK_RENEW_INTERVAL_MS = 10_000;
@@ -22,7 +22,7 @@ export async function acquireMonitorLock(monitorId: string) {
 	const lockKey = `pulsewatch:monitor-lock:${monitorId}`;
 	const lockToken = randomUUID();
 
-	const acquired = await redisClient.set(
+	const acquired = await monitorLockRedisClient.set(
 		lockKey,
 		lockToken,
 		"PX",
@@ -45,7 +45,7 @@ export async function acquireMonitorLock(monitorId: string) {
 			if (released || lost) return;
 
 			try {
-				const renewed = await redisClient.eval(
+				const renewed = await monitorLockRedisClient.eval(
 					RENEW_LOCK_SCRIPT,
 					1,
 					lockKey,
@@ -83,7 +83,7 @@ export async function acquireMonitorLock(monitorId: string) {
 			}
 
 			try {
-				const currentToken = await redisClient.get(lockKey);
+				const currentToken = await monitorLockRedisClient.get(lockKey);
 
 				if (currentToken !== lockToken) {
 					lost = true;
@@ -103,7 +103,12 @@ export async function acquireMonitorLock(monitorId: string) {
 			released = true;
 			clearTimeout(renewalTimer);
 
-			await redisClient.eval(RELEASE_LOCK_SCRIPT, 1, lockKey, lockToken);
+			await monitorLockRedisClient.eval(
+				RELEASE_LOCK_SCRIPT,
+				1,
+				lockKey,
+				lockToken,
+			);
 		},
 	};
 }

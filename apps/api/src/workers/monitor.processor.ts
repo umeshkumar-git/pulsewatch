@@ -41,12 +41,12 @@ export async function processMonitorCheck(
 ) {
 	const lock = await acquireMonitorLock(data.monitorId);
 
-	// Another worker is already checking this monitor.
 	if (!lock) {
 		logger.info({
 			component: "monitor",
 			event: "monitor.check.skipped",
-			message: "Monitor check skipped because another worker holds the lock",
+			message:
+				"Monitor check skipped because another worker holds the lock",
 			monitorId: data.monitorId,
 		});
 		return;
@@ -54,17 +54,13 @@ export async function processMonitorCheck(
 
 	try {
 		const monitor = await prisma.monitor.findUnique({
-			where: {
-				id: data.monitorId,
-			},
+			where: { id: data.monitorId },
 		});
 
 		if (!monitor || !monitor.enabled) {
 			return;
 		}
 
-		// Scheduled cloud runs must not check monitors that were
-		// rescheduled after the runner selected them.
 		if (
 			options.onlyIfDue &&
 			monitor.nextCheckAt &&
@@ -79,12 +75,10 @@ export async function processMonitorCheck(
 			return;
 		}
 
-		// Verify Redis lock ownership before claiming a generation.
 		if (!(await lock.assertOwned())) {
 			return;
 		}
 
-		// Claim a new generation before starting the HTTP request.
 		const generations = await prisma.$transaction(
 			async (tx) => {
 				return tx.$queryRaw<{ check_generation: bigint }[]>`
@@ -121,19 +115,18 @@ export async function processMonitorCheck(
 			monitor.timeoutMs,
 		);
 
-		// Do not save a result if this worker lost its Redis lock.
 		if (!(await lock.assertOwned())) {
 			logger.warn({
 				component: "monitor",
 				event: "monitor.check.result_discarded",
-				message: "Monitor result discarded because lock ownership was lost",
+				message:
+					"Monitor result discarded because lock ownership was lost",
 				monitorId: monitor.id,
 				generation: String(generation),
 			});
 			return;
 		}
 
-		// Save the result only if this is still the latest generation.
 		const notificationIds = await prisma.$transaction(
 			async (tx) => {
 				const createdNotificationIds: string[] = [];
@@ -163,7 +156,8 @@ export async function processMonitorCheck(
 					logger.warn({
 						component: "monitor",
 						event: "monitor.check.stale_result",
-						message: "Monitor result discarded because a newer generation exists",
+						message:
+							"Monitor result discarded because a newer generation exists",
 						monitorId: monitor.id,
 						generation: String(generation),
 					});
@@ -193,12 +187,8 @@ export async function processMonitorCheck(
 				);
 
 				const recentResults = await tx.checkResult.findMany({
-					where: {
-						monitorId: monitor.id,
-					},
-					orderBy: {
-						checkedAt: "desc",
-					},
+					where: { monitorId: monitor.id },
+					orderBy: { checkedAt: "desc" },
 					take: requiredChecks,
 				});
 
@@ -212,9 +202,7 @@ export async function processMonitorCheck(
 				const { nextStatus, consecutiveCount } = state;
 
 				await tx.monitor.update({
-					where: {
-						id: monitor.id,
-					},
+					where: { id: monitor.id },
 					data: {
 						status: nextStatus,
 						lastCheckedAt: checkedAt,
@@ -230,12 +218,8 @@ export async function processMonitorCheck(
 				});
 
 				const owner = await tx.user.findUnique({
-					where: {
-						id: currentMonitor.userId,
-					},
-					select: {
-						email: true,
-					},
+					where: { id: currentMonitor.userId },
+					select: { email: true },
 				});
 
 				if (nextStatus === "DOWN" && !openIncident) {
@@ -267,13 +251,9 @@ export async function processMonitorCheck(
 					!result.success
 				) {
 					await tx.incident.update({
-						where: {
-							id: openIncident.id,
-						},
+						where: { id: openIncident.id },
 						data: {
-							failureCount: {
-								increment: 1,
-							},
+							failureCount: { increment: 1 },
 						},
 					});
 				}
@@ -284,9 +264,7 @@ export async function processMonitorCheck(
 					openIncident
 				) {
 					await tx.incident.update({
-						where: {
-							id: openIncident.id,
-						},
+						where: { id: openIncident.id },
 						data: {
 							status: "RESOLVED",
 							resolvedAt: checkedAt,
@@ -320,7 +298,6 @@ export async function processMonitorCheck(
 			return;
 		}
 
-		// Enqueue notifications after the database transaction commits.
 		for (const notificationId of notificationIds) {
 			try {
 				await enqueueNotification(notificationId);
@@ -338,7 +315,9 @@ export async function processMonitorCheck(
 		logger.info({
 			component: "monitor",
 			event: "monitor.check.completed",
-			message: result.success ? "Monitor check completed successfully" : "Monitor check completed with failure",
+			message: result.success
+				? "Monitor check completed successfully"
+				: "Monitor check completed with failure",
 			monitorId: monitor.id,
 			generation: String(generation),
 			latencyMs: result.latencyMs,
@@ -377,7 +356,6 @@ export async function performHttpCheck(
 		}
 
 		const hostname = normalizeHostname(parsedUrl.hostname);
-
 		const pinned = await resolveSafeAddress(hostname);
 
 		const statusCode = await new Promise<number>((resolve, reject) => {
@@ -456,9 +434,6 @@ export async function performHttpCheck(
 				},
 				agent: false,
 				rejectUnauthorized: true,
-
-				// Keep TLS certificate verification tied to the
-				// original hostname, not the pinned IP address.
 				...(parsedUrl.protocol === "https:" && !ipaddr.isValid(hostname)
 					? { servername: hostname }
 					: {}),
@@ -477,7 +452,6 @@ export async function performHttpCheck(
 
 					if (receivedBytes > MAX_RESPONSE_BODY_BYTES) {
 						finish(new Error("Response body exceeds 65536 bytes"));
-
 						response.destroy();
 					}
 				});
@@ -496,7 +470,6 @@ export async function performHttpCheck(
 					? https.request(requestOptions, onResponse)
 					: http.request(requestOptions, onResponse);
 
-			// Covers connection, response headers and body completion.
 			const timeout = setTimeout(() => {
 				request.destroy(new Error("Request timed out"));
 			}, timeoutMs);
@@ -509,11 +482,8 @@ export async function performHttpCheck(
 		});
 
 		const latencyMs = Math.round(performance.now() - startedAt);
-
 		const isSuccess = statusCode >= 200 && statusCode < 300;
 
-		// Only 2xx responses are treated as successful; 3xx redirects are
-		// intentionally marked unsuccessful because the redirect target is not verified.
 		return {
 			success: isSuccess,
 			statusCode,

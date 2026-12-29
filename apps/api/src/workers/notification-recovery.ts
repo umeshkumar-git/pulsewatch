@@ -72,12 +72,12 @@ export async function enqueuePendingNotifications(
 				totalFailed++;
 
 				logger.error({
-			component: "notification-recovery",
-			event: "notification.recovery.enqueue_failed",
-			message: "Could not enqueue pending notification",
-			notificationId: notification.id,
-			error,
-		});
+					component: "notification-recovery",
+					event: "notification.recovery.enqueue_failed",
+					message: "Could not enqueue pending notification",
+					notificationId: notification.id,
+					error,
+				});
 			}
 		}
 

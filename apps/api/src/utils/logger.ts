@@ -25,6 +25,8 @@ export interface LogEvent {
 	enqueuedCount?: number;
 	failedCount?: number;
 	dueCount?: number;
+	signal?: string;
+	attempted?: number;
 	outcome?: "client_aborted";
 	errorName?: string;
 	errorCode?: string | number;
@@ -50,6 +52,8 @@ type LogInput = {
 	enqueuedCount?: number;
 	failedCount?: number;
 	dueCount?: number;
+	signal?: string;
+	attempted?: number;
 	outcome?: "client_aborted";
 	error?: unknown;
 };
@@ -150,6 +154,10 @@ function baseLog(level: LogLevel, event: LogInput): void {
 		...(typeof event.enqueuedCount === "number" && { enqueuedCount: event.enqueuedCount }),
 		...(typeof event.failedCount === "number" && { failedCount: event.failedCount }),
 		...(typeof event.dueCount === "number" && { dueCount: event.dueCount }),
+		...(event.signal && { signal: event.signal }),
+		...(typeof event.attempted === "number" && {
+			attempted: event.attempted,
+		}),
 	};
 
 	Object.assign(log, level === "error" ? serializeError(event.error) : {});

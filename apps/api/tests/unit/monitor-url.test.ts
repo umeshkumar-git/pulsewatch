@@ -236,19 +236,12 @@ describe("validateMonitorUrl", () => {
 			() => new Promise(() => {}) as ReturnType<typeof lookup>,
 		);
 
-		const rejection = validateMonitorUrl("https://example.com").then(
-
-			() => {
-				throw new Error("Expected DNS lookup to reject");
-			},
-			(error: unknown) => {
-				expect(error).toMatchObject({
-					message: "DNS_RESOLUTION_FAILED",
-				});
-			},
+		const resolution = validateMonitorUrl("https://example.com");
+		const assertion = expect(resolution).rejects.toThrow(
+			"DNS_RESOLUTION_FAILED",
 		);
 
 		await vi.advanceTimersByTimeAsync(3_001);
-		await rejection;
+		await assertion;
 	});
 });
