@@ -136,7 +136,46 @@ function DashboardSkeleton() {
 	);
 }
 
+type SystemHealth = {
+	api: string;
+	database: string;
+	redis: string;
+};
+
 export default function DashboardPage() {
+	const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
+	const [healthError, setHealthError] = useState<string | null>(null);
+	const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null);
+
+	useEffect(() => {
+		let active = true;
+
+		async function loadHealth() {
+			try {
+				const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
+				const res = await fetch(`${baseUrl}/api/v1/health`, { cache: "no-store" });
+				if (!res.ok) throw new Error(`Health check returned ${res.status}`);
+				const response = await res.json();
+				const data = response.data as SystemHealth;
+				if (!active) return;
+				setSystemHealth(data);
+				setHealthError(null);
+				setHealthCheckedAt(new Date().toLocaleTimeString());
+			} catch (err) {
+				if (!active) return;
+				setHealthError(err instanceof Error ? err.message : "Unable to reach API health endpoint");
+				setHealthCheckedAt(new Date().toLocaleTimeString());
+			}
+		}
+
+		loadHealth();
+		const interval = setInterval(loadHealth, 30_000);
+		return () => {
+			active = false;
+			clearInterval(interval);
+		};
+	}, []);
+
 	const router = useRouter();
 
 	const [loggingOut, setLoggingOut] = useState(false);
@@ -422,6 +461,92 @@ export default function DashboardPage() {
 						</button>
 					</div>
 				)}
+
+				<section
+					aria-label="System health"
+					className="mb-8 rounded-xl border border-slate-800 bg-slate-900 p-5"
+				>
+					<div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+						<div>
+							<h2 className="text-lg font-semibold">
+								System health
+							</h2>
+							<p className="mt-1 text-xs text-slate-500">
+								API and infrastructure dependency status
+							</p>
+						</div>
+
+						<span className="text-xs text-slate-500">
+							{healthCheckedAt
+								? `Last checked ${healthCheckedAt}`
+								: "Checking system health..."}
+						</span>
+					</div>
+
+					{healthError && (
+						<div
+							role="status"
+							className="mb-4 rounded-lg border border-red-900 bg-red-950/40 p-3 text-sm text-red-300"
+						>
+							{healthError}
+						</div>
+					)}
+
+					<div className="grid gap-3 sm:grid-cols-3">
+						{[
+							{
+								label: "API",
+								status: systemHealth?.api === "healthy"
+									? "Healthy"
+									: "Unavailable",
+								healthy: systemHealth?.api === "healthy",
+							},
+							{
+								label: "PostgreSQL",
+								status: systemHealth?.database === "connected"
+									? "Connected"
+									: "Disconnected",
+								healthy: systemHealth?.database === "connected",
+							},
+							{
+								label: "Redis",
+								status: systemHealth?.redis === "connected"
+									? "Connected"
+									: "Disconnected",
+								healthy: systemHealth?.redis === "connected",
+							},
+						].map((service) => (
+							<div
+								key={service.label}
+								className="rounded-lg border border-slate-800 bg-slate-950/60 p-4"
+							>
+								<div className="flex items-center justify-between gap-3">
+									<p className="text-sm font-medium text-slate-300">
+										{service.label}
+									</p>
+									<span
+										className={`h-2.5 w-2.5 rounded-full ${
+											service.healthy
+												? "bg-emerald-400"
+												: "bg-red-400"
+										}`}
+									/>
+								</div>
+								<p
+									className={`mt-2 text-sm font-semibold ${
+										service.healthy
+											? "text-emerald-400"
+											: "text-red-400"
+									}`}
+								>
+									{systemHealth
+										? service.status
+										: "Unknown"}
+								</p>
+							</div>
+						))}
+					</div>
+				</section>
 
 				<section aria-label="Monitor overview">
 					<div className="mb-4 flex items-center justify-between">

@@ -1,6 +1,7 @@
 import statusPageRoutes from "./modules/status-pages/status-page.routes";
 import incidentRoutes from "./modules/incidents/incident.routes";
 import monitorRoutes from "./modules/monitors/monitor.routes";
+import metricsRoutes from "./modules/metrics/metrics.routes";
 import cookieParser from "cookie-parser";
 import { redisClient } from "./config/redis";
 import authRoutes from "./modules/auth/auth.routes";
@@ -46,6 +47,7 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/monitors", monitorRoutes);
 app.use("/api/v1/incidents", incidentRoutes);
 app.use("/api/v1/status-pages", statusPageRoutes);
+app.use("/api/v1/internal/metrics", metricsRoutes);
 
 // Liveness check: confirms the API process is running.
 // Does not depend on PostgreSQL or Redis.

@@ -61,6 +61,8 @@ export async function handleNotificationFailure(
 			event: "notification.failure.not_sending",
 			message: "Could not update notification because it is no longer SENDING",
 			notificationId,
+			attemptCount: notification.attemptCount,
+			deliveryOutcome: outcome,
 		});
                 return;
         }
@@ -71,11 +73,24 @@ export async function handleNotificationFailure(
 			event: "notification.failure.delivery_unknown",
 			message: "Delivery outcome unknown; manual reconciliation required",
 			notificationId,
+			attemptCount: notification.attemptCount,
+			deliveryOutcome: outcome,
+			error,
 		});
                 return;
         }
 
         if (status === "PENDING") {
+	logger.warn({
+		component: "notification-failure-handler",
+		event: "notification.failure.retry_scheduled",
+		message: "Notification returned to PENDING for retry",
+		notificationId,
+		attemptCount: notification.attemptCount,
+		deliveryOutcome: outcome,
+		error,
+	});
+
                 throw error;
         }
 
@@ -85,5 +100,7 @@ export async function handleNotificationFailure(
 		message: "Notification marked FAILED",
 		notificationId,
 		error,
+		attemptCount: notification.attemptCount,
+		deliveryOutcome: outcome,
 	});
 }

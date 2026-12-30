@@ -39,6 +39,7 @@ const envSchema = z.object({
 	REDIS_URL: z.string().min(1),
 
 	ACCESS_TOKEN_SECRET: z.string().min(32),
+	METRICS_ACCESS_TOKEN: z.string().min(32),
 
 	ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
 
