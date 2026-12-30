@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findManyMock, updateManyMock } = vi.hoisted(() => ({
-	findManyMock: vi.fn(),
-	updateManyMock: vi.fn(),
-}));
+const { findManyMock, updateManyMock, loggerWarnMock, loggerInfoMock, loggerErrorMock } =
+	vi.hoisted(() => ({
+		findManyMock: vi.fn(),
+		updateManyMock: vi.fn(),
+		loggerWarnMock: vi.fn(),
+		loggerInfoMock: vi.fn(),
+		loggerErrorMock: vi.fn(),
+	}));
 
 vi.mock("../../src/config/database", () => ({
 	prisma: {
@@ -11,6 +15,14 @@ vi.mock("../../src/config/database", () => ({
 			findMany: findManyMock,
 			updateMany: updateManyMock,
 		},
+	},
+}));
+
+vi.mock("../../src/utils/logger", () => ({
+	logger: {
+		warn: loggerWarnMock,
+		info: loggerInfoMock,
+		error: loggerErrorMock,
 	},
 }));
 
@@ -23,6 +35,7 @@ describe("recoverStaleSendingNotifications", () => {
 	beforeEach(() => {
 		updateManyMock.mockReset();
 		updateManyMock.mockResolvedValue({ count: 2 });
+		loggerWarnMock.mockReset();
 	});
 
 	it("marks stale SENDING notifications as DELIVERY_UNKNOWN", async () => {
@@ -43,6 +56,13 @@ describe("recoverStaleSendingNotifications", () => {
 					"Worker stopped or timed out during SMTP delivery. Manual reconciliation required.",
 			},
 		});
+
+		expect(loggerWarnMock).toHaveBeenCalledWith({
+			component: "notification-recovery",
+			event: "notification.recovery.stale_marked",
+			message: "Stale notifications marked as DELIVERY_UNKNOWN",
+			staleCount: 2,
+		});
 	});
 
 	it("returns zero when no stale notifications exist", async () => {
@@ -55,6 +75,8 @@ describe("recoverStaleSendingNotifications", () => {
 describe("enqueuePendingNotifications", () => {
 	beforeEach(() => {
 		findManyMock.mockReset();
+		loggerErrorMock.mockReset();
+		loggerInfoMock.mockReset();
 	});
 
 	it("continues enqueueing when an individual notification fails", async () => {
@@ -80,6 +102,25 @@ describe("enqueuePendingNotifications", () => {
 		expect(enqueueFn).toHaveBeenNthCalledWith(1, "notification-1");
 		expect(enqueueFn).toHaveBeenNthCalledWith(2, "notification-2");
 		expect(enqueueFn).toHaveBeenNthCalledWith(3, "notification-3");
+
+		expect(loggerErrorMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "notification-recovery",
+				event: "notification.recovery.enqueue_failed",
+				notificationId: "notification-2",
+				error: expect.objectContaining({
+					message: "Redis unavailable",
+				}),
+			}),
+		);
+
+		expect(loggerInfoMock).toHaveBeenCalledWith({
+			component: "notification-recovery",
+			event: "notification.recovery.completed",
+			message: "Pending notification recovery completed",
+			enqueuedCount: 2,
+			failedCount: 1,
+		});
 	});
 
 	it("enqueues pending notifications in batches", async () => {

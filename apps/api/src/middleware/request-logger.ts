@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { performance } from "node:perf_hooks";
 import { logger } from "../utils/logger";
+import { recordHttpRequest } from "../utils/metrics";
 
 function getRoutePattern(req: Request): string {
 	// Prefer Express route pattern if available
@@ -24,6 +25,13 @@ export function requestLoggerMiddleware(
 		completed = true;
 		const durationMs = Math.round(performance.now() - start);
 		const route = getRoutePattern(req);
+
+		recordHttpRequest({
+			method: req.method,
+			route,
+			durationMs,
+			...(aborted ? { aborted: true } : { statusCode: res.statusCode }),
+		});
 		logger[outcome]({
 			component: "http",
 			event: aborted ? "request.aborted" : "request.completed",

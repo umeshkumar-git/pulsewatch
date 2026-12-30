@@ -27,6 +27,9 @@ export interface LogEvent {
 	dueCount?: number;
 	signal?: string;
 	attempted?: number;
+	jobId?: string;
+	attemptCount?: number;
+	deliveryOutcome?: "RETRY" | "FAILED" | "UNKNOWN";
 	outcome?: "client_aborted";
 	errorName?: string;
 	errorCode?: string | number;
@@ -54,6 +57,9 @@ type LogInput = {
 	dueCount?: number;
 	signal?: string;
 	attempted?: number;
+	jobId?: string;
+	attemptCount?: number;
+	deliveryOutcome?: "RETRY" | "FAILED" | "UNKNOWN";
 	outcome?: "client_aborted";
 	error?: unknown;
 };
@@ -157,6 +163,13 @@ function baseLog(level: LogLevel, event: LogInput): void {
 		...(event.signal && { signal: event.signal }),
 		...(typeof event.attempted === "number" && {
 			attempted: event.attempted,
+		}),
+		...(event.jobId && { jobId: event.jobId }),
+		...(typeof event.attemptCount === "number" && {
+			attemptCount: event.attemptCount,
+		}),
+		...(event.deliveryOutcome && {
+			deliveryOutcome: event.deliveryOutcome,
 		}),
 	};
 

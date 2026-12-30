@@ -1,9 +1,16 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findUniqueMock, updateManyMock } = vi.hoisted(() => ({
-        findUniqueMock: vi.fn(),
-        updateManyMock: vi.fn(),
+const {
+	findUniqueMock,
+	updateManyMock,
+	loggerWarnMock,
+	loggerErrorMock,
+} = vi.hoisted(() => ({
+	findUniqueMock: vi.fn(),
+	updateManyMock: vi.fn(),
+	loggerWarnMock: vi.fn(),
+	loggerErrorMock: vi.fn(),
 }));
 
 vi.mock("../../src/config/database", () => ({
@@ -15,12 +22,21 @@ vi.mock("../../src/config/database", () => ({
         },
 }));
 
+vi.mock("../../src/utils/logger", () => ({
+	logger: {
+		warn: loggerWarnMock,
+		error: loggerErrorMock,
+	},
+}));
+
 import { handleNotificationFailure } from "../../src/workers/notification-failure.handler";
 
 describe("handleNotificationFailure", () => {
         beforeEach(() => {
                 findUniqueMock.mockReset();
                 updateManyMock.mockReset();
+		loggerWarnMock.mockReset();
+		loggerErrorMock.mockReset();
 
                 findUniqueMock.mockResolvedValue({ attemptCount: 1 });
                 updateManyMock.mockResolvedValue({ count: 1 });
@@ -51,6 +67,16 @@ describe("handleNotificationFailure", () => {
                                 errorMessage: "Connection reset",
                         },
                 });
+
+		expect(loggerWarnMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "notification-failure-handler",
+				event: "notification.failure.retry_scheduled",
+				notificationId: "notification-1",
+				attemptCount: 1,
+				deliveryOutcome: "RETRY",
+			}),
+		);
         });
 
         it("marks a retryable error FAILED when attempts are exhausted", async () => {
@@ -76,6 +102,16 @@ describe("handleNotificationFailure", () => {
                                 },
                         }),
                 );
+
+		expect(loggerErrorMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "notification-failure-handler",
+				event: "notification.failure.marked_failed",
+				notificationId: "notification-2",
+				attemptCount: 5,
+				deliveryOutcome: "RETRY",
+			}),
+		);
         });
 
         it("marks missing SMTP configuration as FAILED", async () => {
@@ -133,6 +169,16 @@ describe("handleNotificationFailure", () => {
                                 errorMessage: "Connection timed out",
                         },
                 });
+
+		expect(loggerErrorMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "notification-failure-handler",
+				event: "notification.failure.delivery_unknown",
+				notificationId: "notification-5",
+				attemptCount: 1,
+				deliveryOutcome: "UNKNOWN",
+			}),
+		);
         });
 
         it("marks DATA-stage connection failures as DELIVERY_UNKNOWN", async () => {

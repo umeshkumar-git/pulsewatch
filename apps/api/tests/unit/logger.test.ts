@@ -189,4 +189,25 @@ describe("structured logger", () => {
 		expect(output).not.toContain("querySecret456");
 		expect(output).toContain("[REDACTED]");
 	});
+
+	it("includes notification diagnostic fields in structured logs", () => {
+		logger.warn({
+			component: "notification-worker",
+			event: "notification.failure.classified",
+			message: "Notification delivery classified",
+			notificationId: "notification-123",
+			jobId: "notification-notification-123",
+			attemptCount: 3,
+			deliveryOutcome: "RETRY",
+		});
+
+		const parsed = JSON.parse(consoleSpy.mock.calls[0][0] as string);
+
+		expect(parsed).toMatchObject({
+			notificationId: "notification-123",
+			jobId: "notification-notification-123",
+			attemptCount: 3,
+			deliveryOutcome: "RETRY",
+		});
+	});
 });
