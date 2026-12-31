@@ -21,8 +21,49 @@ function lockKey(monitorId: string) {
 	return `pulsewatch:monitor-lock:${monitorId}`;
 }
 
+async function waitForRedisReady(
+	client: typeof monitorLockRedisClient,
+): Promise<void> {
+	if (client.status === "ready") {
+		return;
+	}
+
+	await new Promise<void>((resolve, reject) => {
+		const cleanup = () => {
+			client.off("ready", onReady);
+			client.off("end", onEnd);
+		};
+
+		const onReady = () => {
+			cleanup();
+			resolve();
+		};
+
+		const onEnd = () => {
+			cleanup();
+			reject(new Error("Redis client ended before becoming ready"));
+		};
+
+		client.once("ready", onReady);
+		client.once("end", onEnd);
+
+		// Re-check after registering listeners to avoid missing a ready event
+		// between the initial status check and listener registration.
+		if (client.status === "ready") {
+			onReady();
+		} else if (client.status === "end") {
+			onEnd();
+		}
+	});
+}
+
 describe("Monitor lock - real Redis tests", () => {
 	beforeAll(async () => {
+		await Promise.all([
+			waitForRedisReady(redisClient),
+			waitForRedisReady(monitorLockRedisClient),
+		]);
+
 		const [generalResponse, monitorLockResponse] = await Promise.all([
 			redisClient.ping(),
 			monitorLockRedisClient.ping(),
