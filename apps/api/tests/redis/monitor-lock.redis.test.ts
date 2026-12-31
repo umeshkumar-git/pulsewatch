@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { redisClient } from "../../src/config/redis";
+import {
+	monitorLockRedisClient,
+	redisClient,
+} from "../../src/config/redis";
 import { acquireMonitorLock } from "../../src/workers/monitor-lock";
 
 const testIds: string[] = [];
@@ -20,8 +23,13 @@ function lockKey(monitorId: string) {
 
 describe("Monitor lock - real Redis tests", () => {
 	beforeAll(async () => {
-		const response = await redisClient.ping();
-		expect(response).toBe("PONG");
+		const [generalResponse, monitorLockResponse] = await Promise.all([
+			redisClient.ping(),
+			monitorLockRedisClient.ping(),
+		]);
+
+		expect(generalResponse).toBe("PONG");
+		expect(monitorLockResponse).toBe("PONG");
 	});
 
 	afterEach(async () => {
@@ -91,6 +99,7 @@ describe("Monitor lock - real Redis tests", () => {
 
 		await lock!.release();
 	});
+
 	it("allows another worker to acquire the lock after TTL expiration", async () => {
 		const id = createMonitorId();
 		const key = lockKey(id);
