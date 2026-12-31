@@ -11,8 +11,8 @@ This guide covers building, running, verifying, and maintaining the containerize
 
 The Compose stack in `docker-compose.yml` runs seven services across two networks:
 
-- `postgres` (`postgres:17-alpine`): Persistent PostgreSQL 17 database (`postgres_data` volume). Internal network only — no host ports are exposed by default.
-- `redis` (`redis:7-alpine`): Persistent Redis 7 with `--appendonly yes` (`redis_data` volume). Internal network only — no host ports are exposed by default.
+- `postgres` (`postgres:17-alpine`): Persistent PostgreSQL 17 database (`postgres_data` volume). Host port `5432` is bound to `127.0.0.1` only.
+- `redis` (`redis:7-alpine`): Persistent Redis 7 with append-only persistence (`redis_data` volume). Host port `6379` is bound to `127.0.0.1` only.
 - `migrate` (`Dockerfile.api`): One-shot container that waits for `postgres` to be healthy and executes `npx prisma migrate deploy` from `/app/apps/api`.
 - `api` (`Dockerfile.api`): Express 5 API server (`node dist/server.js`) bound to `0.0.0.0:5000`. Starts only after `postgres` and `redis` are healthy and `migrate` succeeds.
 - `monitor-worker` (`Dockerfile.api`): BullMQ monitoring worker (`node dist/workers/monitor.worker.js`). Starts after `migrate` succeeds; internal network only.
@@ -27,19 +27,27 @@ Copy `.env.example` to `.env` at the repository root and replace all placeholder
 cp .env.example .env
 ```
 
-Generate a strong `ACCESS_TOKEN_SECRET` (minimum 32 characters) and `POSTGRES_PASSWORD`:
+Generate three independent secrets:
 
 ```bash
 openssl rand -base64 48
+openssl rand -hex 32
+openssl rand -hex 32
 ```
 
-Set those values in `.env`. Never commit `.env` to version control.
+Use the generated values for:
+
+- `POSTGRES_PASSWORD`
+- `ACCESS_TOKEN_SECRET`
+- `METRICS_ACCESS_TOKEN`
+
+Both application secrets must contain at least 32 characters. Never commit `.env` to version control.
 
 ### Local Docker vs. Public Production Deployment
 
 - **Local Docker:**
   - `WEB_URL=http://localhost:3000`
-  - `NEXT_PUBLIC_API_URL=http://localhost:5000`
+  - `NEXT_PUBLIC_API_URL=http://localhost:5001`
 - **Public Production:**
   - `WEB_URL=https://status.yourdomain.com`
   - `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`
@@ -104,7 +112,7 @@ docker compose up -d
 API health endpoint:
 
 ```bash
-curl -fsS http://localhost:5000/api/v1/health
+curl -fsS http://localhost:5001/api/v1/health
 ```
 
 Frontend HTTP response:
@@ -127,22 +135,27 @@ docker compose restart api monitor-worker notification-worker
 
 ### PostgreSQL Backup & Restore
 
-Backup:
+Backup using the configured database user and database:
 
 ```bash
-docker compose exec -T postgres pg_dump -U pulsewatch -d pulsewatch > pulsewatch_backup.sql
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > pulsewatch_backup.sql
 ```
 
 Restore:
 
 ```bash
-docker compose exec -T postgres psql -U pulsewatch -d pulsewatch < pulsewatch_backup.sql
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < pulsewatch_backup.sql
 ```
+
+Ensure the target database exists and take a backup before restoring. Restore operations can overwrite existing database state.
 
 ## 7. Security Considerations
 
+- `METRICS_ACCESS_TOKEN` protects the internal operational metrics endpoint. Use a unique secret of at least 32 characters and never expose it to browser clients.
+- PostgreSQL and Redis host ports are bound to loopback addresses and should not be exposed publicly without an explicit security requirement.
+- `NEXT_PUBLIC_API_URL` is embedded into the frontend bundle at build time. Rebuild the web image after changing it.
 - Both `Dockerfile.api` and `Dockerfile.web` run as non-root users (`pulsewatch` and `nextjs`).
 - `.dockerignore` excludes `.env`, `.env.*` (except `.env.example`), `node_modules`, test suites, and build artifacts so secrets are never baked into images.
-- `postgres`, `redis`, `monitor-worker`, and `notification-worker` are isolated on `pulsewatch-internal` with no public ports.
+- `postgres`, `redis`, `monitor-worker`, and `notification-worker` use the `pulsewatch-internal` network. PostgreSQL and Redis ports are published only on host loopback addresses; workers expose no host ports.
 - Application containers use `no-new-privileges:true`.
-- Keep `ACCESS_TOKEN_SECRET` and `POSTGRES_PASSWORD` unique per environment and rotate secrets if exposed.
+- Keep `POSTGRES_PASSWORD`, `ACCESS_TOKEN_SECRET`, and `METRICS_ACCESS_TOKEN` unique per environment. Rotate them if exposed and update dependent services and GitHub Actions secrets accordingly.

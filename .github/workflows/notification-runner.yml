@@ -25,6 +25,7 @@ jobs:
             DATABASE_URL: ${{ secrets.DATABASE_URL }}
             REDIS_URL: ${{ secrets.REDIS_URL }}
             ACCESS_TOKEN_SECRET: ${{ secrets.ACCESS_TOKEN_SECRET }}
+            METRICS_ACCESS_TOKEN: ${{ secrets.METRICS_ACCESS_TOKEN }}
             WEB_URL: ${{ vars.WEB_URL }}
             SMTP_HOST: ${{ secrets.SMTP_HOST }}
             SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
