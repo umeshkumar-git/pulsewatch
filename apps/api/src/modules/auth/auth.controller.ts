@@ -14,22 +14,28 @@ import { env } from "../../config/env";
 
 const COOKIE_NAME = "pulsewatch_refresh";
 
-const cookieOptions = {
-  httpOnly: true,
-  secure: env.NODE_ENV === "production",
-  sameSite: "lax" as const,
-  path: "/api/v1/auth",
-};
+export function getRefreshCookieOptions(
+  nodeEnv: string = env.NODE_ENV,
+) {
+  const isProduction = nodeEnv === "production";
+
+  return {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? ("none" as const) : ("lax" as const),
+    path: "/api/v1/auth",
+  };
+}
 
 function setRefreshCookie(res: Response, token: string) {
   res.cookie(COOKIE_NAME, token, {
-    ...cookieOptions,
+    ...getRefreshCookieOptions(),
     maxAge: env.REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000,
   });
 }
 
 function clearRefreshCookie(res: Response) {
-  res.clearCookie(COOKIE_NAME, cookieOptions);
+  res.clearCookie(COOKIE_NAME, getRefreshCookieOptions());
 }
 
 // REGISTER
