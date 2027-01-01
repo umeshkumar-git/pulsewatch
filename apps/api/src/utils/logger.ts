@@ -61,6 +61,10 @@ type LogInput = {
 	dueCount?: number;
 	signal?: string;
 	attempted?: number;
+	stage?: string;
+	redisStatus?: string;
+	redisReady?: boolean;
+	reconnectDelayMs?: number;
 	jobId?: string;
 	attemptCount?: number;
 	deliveryOutcome?: "RETRY" | "FAILED" | "UNKNOWN";
