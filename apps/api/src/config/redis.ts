@@ -39,11 +39,64 @@ export const monitorLockRedisClient = new Redis(env.REDIS_URL, {
 	retryStrategy: (times) => (times <= 2 ? Math.min(times * 100, 500) : null),
 });
 
+monitorLockRedisClient.on("connect", () => {
+	logger.info({
+		component: "redis",
+		event: "redis.monitor_lock.connection.connect",
+		message: "Redis monitor-lock client connecting",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: monitorLockRedisClient.status === "ready",
+	});
+});
+
+monitorLockRedisClient.on("ready", () => {
+	logger.info({
+		component: "redis",
+		event: "redis.monitor_lock.connection.ready",
+		message: "Redis monitor-lock client ready",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: true,
+	});
+});
+
+monitorLockRedisClient.on("reconnecting", (delayMs: number) => {
+	logger.warn({
+		component: "redis",
+		event: "redis.monitor_lock.connection.reconnecting",
+		message: "Redis monitor-lock client reconnecting",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: false,
+		reconnectDelayMs: delayMs,
+	});
+});
+
+monitorLockRedisClient.on("close", () => {
+	logger.warn({
+		component: "redis",
+		event: "redis.monitor_lock.connection.close",
+		message: "Redis monitor-lock connection closed",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: false,
+	});
+});
+
+monitorLockRedisClient.on("end", () => {
+	logger.warn({
+		component: "redis",
+		event: "redis.monitor_lock.connection.end",
+		message: "Redis monitor-lock connection ended",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: false,
+	});
+});
+
 monitorLockRedisClient.on("error", (error: Error) => {
 	logger.error({
 		component: "redis",
 		event: "redis.monitor_lock.connection.error",
 		message: "Redis monitor-lock connection error",
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: monitorLockRedisClient.status === "ready",
 		error,
 	});
 });

@@ -27,6 +27,10 @@ export interface LogEvent {
 	dueCount?: number;
 	signal?: string;
 	attempted?: number;
+	stage?: string;
+	redisStatus?: string;
+	redisReady?: boolean;
+	reconnectDelayMs?: number;
 	outcome?: "client_aborted";
 	errorName?: string;
 	errorCode?: string | number;
@@ -54,6 +58,10 @@ type LogInput = {
 	dueCount?: number;
 	signal?: string;
 	attempted?: number;
+	stage?: string;
+	redisStatus?: string;
+	redisReady?: boolean;
+	reconnectDelayMs?: number;
 	outcome?: "client_aborted";
 	error?: unknown;
 };
@@ -157,6 +165,14 @@ function baseLog(level: LogLevel, event: LogInput): void {
 		...(event.signal && { signal: event.signal }),
 		...(typeof event.attempted === "number" && {
 			attempted: event.attempted,
+		}),
+		...(event.stage && { stage: event.stage }),
+		...(event.redisStatus && { redisStatus: event.redisStatus }),
+		...(typeof event.redisReady === "boolean" && {
+			redisReady: event.redisReady,
+		}),
+		...(typeof event.reconnectDelayMs === "number" && {
+			reconnectDelayMs: event.reconnectDelayMs,
 		}),
 	};
 

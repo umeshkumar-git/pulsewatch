@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const redisMock = vi.hoisted(() => ({
+	status: "ready",
 	set: vi.fn(),
 	eval: vi.fn(),
 	get: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("node:crypto", () => ({
 	randomUUID: vi.fn(() => "test-lock-token"),
 }));
 
+import { logger } from "../../src/utils/logger";
 import { acquireMonitorLock } from "../../src/workers/monitor-lock";
 
 describe("acquireMonitorLock", () => {
@@ -21,9 +23,13 @@ describe("acquireMonitorLock", () => {
 		vi.clearAllMocks();
 		vi.useFakeTimers();
 
+		redisMock.status = "ready";
 		redisMock.set.mockResolvedValue("OK");
 		redisMock.eval.mockResolvedValue(1);
 		redisMock.get.mockResolvedValue("test-lock-token");
+
+		vi.spyOn(logger, "info").mockImplementation(() => {});
+		vi.spyOn(logger, "error").mockImplementation(() => {});
 	});
 
 	afterEach(() => {
@@ -196,6 +202,51 @@ describe("acquireMonitorLock", () => {
 		await vi.advanceTimersByTimeAsync(10_000);
 
 		expect(redisMock.eval).not.toHaveBeenCalled();
+	});
+
+	it("emits acquisition-start diagnostics including Redis status", async () => {
+		redisMock.status = "ready";
+
+		await acquireMonitorLock("monitor-1");
+
+		expect(logger.info).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "monitor-lock",
+				event: "monitor.lock.acquire.started",
+				monitorId: "monitor-1",
+				redisStatus: "ready",
+				redisReady: true,
+			}),
+		);
+	});
+
+	it("emits acquisition-failure diagnostics at stage redis_set and rethrows original error", async () => {
+		const redisError = new Error("Connection is closed.");
+		redisMock.status = "end";
+		redisMock.set.mockRejectedValueOnce(redisError);
+
+		await expect(acquireMonitorLock("monitor-1")).rejects.toBe(redisError);
+
+		expect(logger.info).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: "monitor.lock.acquire.started",
+				monitorId: "monitor-1",
+				redisStatus: "end",
+				redisReady: false,
+			}),
+		);
+
+		expect(logger.error).toHaveBeenCalledWith(
+			expect.objectContaining({
+				component: "monitor-lock",
+				event: "monitor.lock.acquire_failed",
+				stage: "redis_set",
+				monitorId: "monitor-1",
+				redisStatus: "end",
+				redisReady: false,
+				error: redisError,
+			}),
+		);
 	});
 
 	it("propagates Redis errors when acquiring a lock fails", async () => {
