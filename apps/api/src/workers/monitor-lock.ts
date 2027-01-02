@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { monitorLockRedisClient } from "../config/redis";
+import { logger } from "../utils/logger";
 
 const LOCK_TTL_MS = 30_000;
 const LOCK_RENEW_INTERVAL_MS = 10_000;
@@ -22,13 +23,37 @@ export async function acquireMonitorLock(monitorId: string) {
 	const lockKey = `pulsewatch:monitor-lock:${monitorId}`;
 	const lockToken = randomUUID();
 
-	const acquired = await monitorLockRedisClient.set(
-		lockKey,
-		lockToken,
-		"PX",
-		LOCK_TTL_MS,
-		"NX",
-	);
+	logger.info({
+		component: "monitor-lock",
+		event: "monitor.lock.acquire.started",
+		message: "Attempting to acquire monitor lock",
+		monitorId,
+		redisStatus: monitorLockRedisClient.status,
+		redisReady: monitorLockRedisClient.status === "ready",
+	});
+
+	let acquired: "OK" | null;
+	try {
+		acquired = await monitorLockRedisClient.set(
+			lockKey,
+			lockToken,
+			"PX",
+			LOCK_TTL_MS,
+			"NX",
+		);
+	} catch (error) {
+		logger.error({
+			component: "monitor-lock",
+			event: "monitor.lock.acquire_failed",
+			message: "Failed to acquire monitor lock",
+			stage: "redis_set",
+			monitorId,
+			redisStatus: monitorLockRedisClient.status,
+			redisReady: monitorLockRedisClient.status === "ready",
+			error,
+		});
+		throw error;
+	}
 
 	if (acquired !== "OK") {
 		return null;
