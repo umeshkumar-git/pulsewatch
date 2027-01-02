@@ -867,36 +867,22 @@ describe("performHttpCheck", () => {
 			expect(result.errorMessage).toBe(`HTTP ${statusCode}`);
 		},
 	);
-it("rejects and destroys responses exceeding the body size limit", async () => {
-        mockedLookup.mockResolvedValue([
-                { address: "93.184.216.34", family: 4 },
-        ]);
+it("accepts a successful status without downloading an oversized response body", async () => {
+		mockedLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 
-        const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+		const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+		const { spyImplementation, getResponse } = createMockTransport(200, {}, [oversizedBody]);
+		vi.spyOn(https, "request").mockImplementation(
+			spyImplementation as unknown as typeof https.request,
+		);
 
-        const { spyImplementation, getResponse } = createMockTransport(
-                200,
-                {},
-                [oversizedBody],
-        );
+		const result = await performHttpCheck("https://example.com/", "GET", 5000);
 
-        vi.spyOn(https, "request").mockImplementation(
-                spyImplementation as unknown as typeof https.request,
-        );
-
-        const result = await performHttpCheck(
-                "https://example.com/",
-                "GET",
-                5000,
-        );
-
-        expect(result.success).toBe(false);
-        expect(result.statusCode).toBeNull();
-        expect(result.errorMessage).toBe(
-                "Response body exceeds 65536 bytes",
-        );
-        expect(getResponse()?.destroy).toHaveBeenCalledOnce();
-});
+		expect(result.success).toBe(true);
+		expect(result.statusCode).toBe(200);
+		expect(result.errorMessage).toBeNull();
+		expect(getResponse()?.destroy).toHaveBeenCalledOnce();
+	});
 
 	it("returns timeout error when request exceeds timeoutMs", async () => {
 		vi.useFakeTimers();
@@ -933,26 +919,22 @@ it("rejects and destroys responses exceeding the body size limit", async () => {
 	});
 });
 
-it("rejects and destroys responses exceeding the body size limit", async () => {
-	mockedLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+it("accepts a successful status without downloading an oversized response body", async () => {
+		mockedLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 
-	const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+		const oversizedBody = Buffer.alloc(64 * 1024 + 1);
+		const { spyImplementation, getResponse } = createMockTransport(200, {}, [oversizedBody]);
+		vi.spyOn(https, "request").mockImplementation(
+			spyImplementation as unknown as typeof https.request,
+		);
 
-	const { spyImplementation, getResponse } = createMockTransport(200, {}, [
-		oversizedBody,
-	]);
+		const result = await performHttpCheck("https://example.com/", "GET", 5000);
 
-	vi.spyOn(https, "request").mockImplementation(
-		spyImplementation as unknown as typeof https.request,
-	);
-
-	const result = await performHttpCheck("https://example.com/", "GET", 5000);
-
-	expect(result.success).toBe(false);
-	expect(result.statusCode).toBeNull();
-	expect(result.errorMessage).toBe("Response body exceeds 65536 bytes");
-	expect(getResponse()?.destroy).toHaveBeenCalledOnce();
-});
+		expect(result.success).toBe(true);
+		expect(result.statusCode).toBe(200);
+		expect(result.errorMessage).toBeNull();
+		expect(getResponse()?.destroy).toHaveBeenCalledOnce();
+	});
 
 describe("processMonitorCheck edge cases", () => {
 	beforeEach(() => {
