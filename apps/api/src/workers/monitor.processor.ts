@@ -17,7 +17,6 @@ import {
 import { acquireMonitorLock } from "./monitor-lock";
 import type { MonitorJobData } from "../queues/monitor.queue";
 
-const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
 const TRANSACTION_MAX_WAIT_MS = 5_000;
 const TRANSACTION_TIMEOUT_MS = 10_000;
 
@@ -441,28 +440,12 @@ export async function performHttpCheck(
 
 			const onResponse = (response: http.IncomingMessage) => {
 				const code = response.statusCode ?? 0;
-				let receivedBytes = 0;
 
-				response.on("data", (chunk: Buffer | string) => {
-					if (settled) return;
-
-					receivedBytes += Buffer.isBuffer(chunk)
-						? chunk.length
-						: Buffer.byteLength(chunk);
-
-					if (receivedBytes > MAX_RESPONSE_BODY_BYTES) {
-						finish(new Error("Response body exceeds 65536 bytes"));
-						response.destroy();
-					}
-				});
-
-				response.once("end", () => {
-					finish(undefined, code);
-				});
-
-				response.once("error", (error) => {
-					finish(error);
-				});
+				// Monitor availability is determined from the HTTP response status.
+				// Do not download or buffer the response body: large homepages should
+				// not be marked down, and terminating the stream keeps resource use bounded.
+				finish(undefined, code);
+				response.destroy();
 			};
 
 			const request =
